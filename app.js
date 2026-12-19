@@ -1536,13 +1536,21 @@ function mark(name, key) {
   return { pre: n.slice(0, i), k: n.slice(i, i + 1), post: n.slice(i + 1) };
 }
 
+/* Only a public host name reaches the favicon service. The URL is parsed, not
+   split, so credentials, port, path, query and fragment never leave with it.
+   IP literals, single-label names and private suffixes get no icon. */
 function faviconFor(url) {
   if (!S.linkIcons) return '';
-  var host = String(url || '').replace(/^https?:\/\//, '').split('/')[0];
-  var bare = host.replace(/:\d+$/, '');
-  if (!bare || /^(\d+\.){3}\d+$/.test(bare) || bare.indexOf('.') < 0) return '';
-  if (/\.(local|lan|internal|home\.arpa)$/i.test(bare)) return '';
-  return 'https://www.google.com/s2/favicons?sz=32&domain=' + bare;
+  var host;
+  try { host = new URL(safeUrl(url)).hostname.toLowerCase(); }
+  catch (e) { return ''; }
+  host = host.replace(/\.$/, '');
+  if (!host || host.charAt(0) === '[') return '';                 /* IPv6 literal */
+  var labels = host.split('.');
+  if (labels.length < 2 || labels.indexOf('') >= 0) return '';    /* single label, or an empty one */
+  if (/^(\d+|0x[0-9a-f]*)$/.test(labels[labels.length - 1])) return '';   /* IPv4, by the URL parser's own test */
+  if (/\.(local|lan|internal|home\.arpa)$/.test(host)) return '';
+  return 'https://www.google.com/s2/favicons?sz=32&domain=' + encodeURIComponent(host);
 }
 
 function updateCat(patch) {
@@ -1785,9 +1793,10 @@ function buildCat(c) {
 
   var kids = [tab];
   if (isOpen) {
-    kids.push(h('div', { c: 'pane' }, c.links.map(function (l) {
+    kids.push(h('div', { c: 'pane' }, c.links.map(function (l, i) {
       var lm = mark(l.label, l.key);
-      var icon = faviconFor(l.url);
+      /* the row open in the tray holds a half-typed URL; its icon waits for the close */
+      var icon = (c.id === S.editCatId && i === S.editLinkIdx) ? '' : faviconFor(l.url);
       return h('a', { c: 'lnk', a: { href: safeUrl(l.url), rel: 'noreferrer' } }, [
         icon ? h('img', { a: { src: icon, alt: '' } }) : null,
         h('span', {}, [
