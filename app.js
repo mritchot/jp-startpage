@@ -2508,7 +2508,7 @@ function renderTray() {
     h('span', { t: 'ESC TO CLOSE' }),
     h('span', { c: 'reset', t: 'RESET DEFAULTS', btn: 1, on: { click: function () {
       if (!window.confirm('Reset every panel, link and setting to defaults?')) return;
-      try { localStorage.removeItem(LS_KEY); localStorage.removeItem(IMG_KEY); } catch (e) {}
+      try { [LS_KEY, IMG_KEY, WX_KEY, Q_KEY].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
       /* Wait for the blob store to clear, but never let a hung open leave
          the confirmed reset unfinished. */
       var done = false;
