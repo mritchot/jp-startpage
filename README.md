@@ -2,9 +2,9 @@
 
 A browser startpage designed as a pseudo-Japanese terminal interface.
 
-Has full keyboard input. Press a category key to open its panel, press a link key to follow it, press `/` to search.
+It has full keyboard input. Press a category key to open its panel, press a link key to follow it, press `/` to search.
 
-Last Update: 26/08/26
+Last Update: 2026.12.19
 
 [LIVE PREVIEW](https://mritchot.github.io/jp-startpage/)
 
@@ -16,9 +16,7 @@ JP-Startpage installs as a browser extension and takes over your startpage and n
 
 **Add-ons.** Install from [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/jp-startpage/).
 
-The Add-ons build also sets your home page, so browser start and new windows open the startpage unless Firefox is set to restore the previous session.
-
-**Manual install.** Download this repo, then open `about:debugging` → *This Firefox* → *Load Temporary Add-on* and pick `manifest.json`. Firefox drops temporary add-ons on restart.
+**Manual install.** Download this repo, then open `about:debugging` → _This Firefox_ → _Load Temporary Add-on_ and pick `manifest.json`. Firefox drops temporary add-ons on restart.
 
 Needs Firefox 142 or later.
 
@@ -26,7 +24,7 @@ Needs Firefox 142 or later.
 
 **Web Store.** Install from the [Chrome Web Store](https://chromewebstore.google.com/detail/jp-startpage/njhkdmembkbbcagahaiknbdfomnloaio).
 
-**Manual install.** Download this repo, then open `chrome://extensions`, turn on Developer mode, choose *Load unpacked*, and select the folder.
+**Manual install.** Download this repo, then open `chrome://extensions`, turn on Developer mode, choose _Load unpacked_, and select the folder.
 
 ### Other Chromium browsers
 
@@ -34,7 +32,7 @@ The Chrome build runs on Edge, Brave and Vivaldi.
 
 **Edge**
 
-Open the Chrome Web Store listing and accept *Allow extensions from other stores*.
+Open the Chrome Web Store listing and accept _Allow extensions from other stores_.
 
 **Brave**
 
@@ -42,9 +40,9 @@ Installs from the Chrome Web Store.
 
 **Vivaldi**
 
-Installs from the Chrome Web Store, then tick *Settings → Tabs → New Tab Page → Start Page → Controlled by Extension*. Vivaldi sometimes shows its own Start Page again after a full restart.
+Installs from the Chrome Web Store, then tick _Settings → Tabs → New Tab Page → Start Page → Controlled by Extension_. Vivaldi sometimes shows its own Start Page again after a full restart.
 
-Manual install is the same on all three. Developer mode, then *Load unpacked*.
+Manual install is the same on all three. Developer mode, then _Load unpacked_.
 
 ## CONFIGURATION
 
@@ -56,11 +54,11 @@ Below is the reference for every config setting.
 
 `ACCENT` is the highlight color and `GROUND` is the page. Each row offers three presets. Each preset carries a light and a dark value. Picking one changes both modes. Under each row is a hex field that you can use to override a preset.
 
-A hex sets only the mode you are looking at. To set the other one, switch `02 DISPLAY` to that mode and input a hex value.
+A hex only overrides the mode you are looking at. To set the other mode, switch `02 DISPLAY` to that mode and input a hex value.
 
 **02 DISPLAY · 表示**
 
-`SYSTEM` follows your operating system's light or dark setting, or force `LIGHT` / `DARK`. `GRID` toggles the grid texture. `24H` / `12H` sets the clock. `TEXT FITS BOX` resizes text to fit the box height; `BOX GROWS TO TEXT` does the reverse. `PANELS TOP` / `PANELS MID` moves the vertical labels and link lists; the clock always stays centered.
+`SYSTEM` follows your operating system's light or dark setting, or force `LIGHT` / `DARK`. `GRID` toggles the grid texture. `24H` / `12H` sets the clock. `TEXT FITS BOX` resizes text to fit the box height; `BOX GROWS TO TEXT` does the reverse. `PANELS TOP` / `PANELS MID` moves the vertical labels and link lists.
 
 `TEXT` scales type from 60% to 160%. `HEIGHT` sets box height from 200 to 760px. The readout shows `CAPPED` when the window is too short (your setting is kept for when there is room again) and `AUTO` in `BOX GROWS TO TEXT` mode, where the text determines the height.
 
@@ -76,7 +74,7 @@ The active row is highlighted. Font size is fixed against the longest of the fou
 
 **04 WEATHER · 天気**
 
-`MANUAL` looks up whatever city you type. `APPROX` asks [ipapi.co](https://ipapi.co) to estimate your city from your IP address. `PRECISE` uses the browser's own location and needs you to allow location permissions. The `°C` / `°F` button converts. Forecasts come from [Open-Meteo](https://open-meteo.com), refreshed every 30 minutes and cached between.
+`MANUAL` looks up whatever city you type. `APPROX` asks [ipapi.co](https://ipapi.co) to estimate your city from your IP address. `PRECISE` uses the browser's own location and needs you to allow location permissions. The `°C` / `°F` button converts. Forecasts come from [Open-Meteo](https://open-meteo.com), and is refreshed every 30 minutes.
 
 The location readout shows `LOCATING…` while a position is being resolved, `NO LOCATION` when the browser refuses or cannot supply one, `NO PERMISSION` when the location permission is not granted, and `NO CONSENT` when Firefox's data-collection consent is missing. On Firefox, switching to `APPROX` or `PRECISE` may also raise that consent; declining it at the prompt leaves the mode unchanged. Picking `PRECISE` reloads the page when the location permission is granted while the page is open.
 
@@ -120,7 +118,7 @@ The line under the buttons reports the last action: `SAVED`, `LOADED`, `NOT A CO
 
 ## THE TERMINAL LINE
 
-The browser puts keyboard focus in the address bar on every new tab; the page cannot take it. Press `ESC` once to move focus into the page. From there, press a panel's letter to open it, then a link's letter to follow it.
+The browser puts keyboard focus in the address bar on every new tab. Press `ESC` once to move focus into the page. From there, press a panel's letter to open it, then a link's letter to follow it.
 
 Press `/` and it types a slash, after which everything you type is text. `ENTER` searches, `BACKSPACE` deletes, `ESC` clears. A single letter right after the slash picks an engine for that one search, so `/w pixel art` goes to Wikipedia.
 
@@ -156,7 +154,7 @@ Profile sync uses the browser's extension storage, which Chrome and Firefox repl
 
 Switch `PROFILE SYNC` on. From then on, a change saves with approximately a two second delay, and a change made elsewhere pulls. `PUSH` and `PULL` force either direction.
 
-The line under the buttons indicate status:
+The line under the buttons indicates status:
 
 `OFF`
 
@@ -172,7 +170,7 @@ When the setup was last written to the profile.
 
 `UNAVAILABLE`
 
-No extension storage here, so profile sync cannot run.
+Profile sync cannot run.
 
 `PUSHED`, `PULLED`
 
@@ -212,7 +210,7 @@ Storage is capped at 100 KB. A setup past that reports `TOO LARGE TO SYNC` and n
 
 ### GIST
 
-Gist sync moves a setup between different browsers, which profile sync cannot do. It goes through a secret GitHub Gist.
+Gist sync moves a setup between different browsers. It goes through a secret GitHub Gist.
 
 Make a [classic personal access token](https://github.com/settings/tokens) with **only** the `gist` scope, give it an expiry, and paste it into the token field. Then:
 
