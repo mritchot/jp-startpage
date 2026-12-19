@@ -1600,7 +1600,9 @@ function mark(name, key) {
 
 /* Only a public host name reaches the favicon service. The URL is parsed, not
    split, so credentials, port, path, query and fragment never leave with it.
-   IP literals, single-label names and private suffixes get no icon. */
+   IP literals, single-label names and special-use or private suffixes get no
+   icon. A suffix matches whole labels: foo.example gets none, example.com does. */
+var PRIVATE_SUFFIX = /(^|\.)(localhost|local|localdomain|lan|internal|intranet|private|home|home\.arpa|corp|test|invalid|example|onion)$/;
 function faviconFor(url) {
   if (!S.linkIcons) return '';
   var host;
@@ -1611,7 +1613,7 @@ function faviconFor(url) {
   var labels = host.split('.');
   if (labels.length < 2 || labels.indexOf('') >= 0) return '';    /* single label, or an empty one */
   if (/^(\d+|0x[0-9a-f]*)$/.test(labels[labels.length - 1])) return '';   /* IPv4, by the URL parser's own test */
-  if (/\.(local|lan|internal|home\.arpa)$/.test(host)) return '';
+  if (PRIVATE_SUFFIX.test(host)) return '';
   return 'https://www.google.com/s2/favicons?sz=32&domain=' + encodeURIComponent(host);
 }
 

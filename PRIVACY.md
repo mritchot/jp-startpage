@@ -46,8 +46,9 @@ Your position is never stored and never transmitted to the developer.
 an icon for each link's domain, which discloses those domains to Google. The
 request carries the host name alone, so a path, query or password in the link
 stays on your machine. Addresses on internal networks are excluded and never
-sent. That covers IP literals, single-word hostnames, and `.local`, `.lan`,
-`.internal` and `.home.arpa` hostnames.
+sent. That covers IP literals, single-word hostnames, and `.localhost`,
+`.local`, `.localdomain`, `.lan`, `.internal`, `.intranet`, `.private`, `.home`,
+`.home.arpa`, `.corp`, `.test`, `.invalid`, `.example` and `.onion` hostnames.
 
 **Remote quotes.** Only if you paste a URL into the quote source. The extension
 fetches that file from wherever you pointed it.
