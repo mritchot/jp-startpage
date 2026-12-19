@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**JP-Startpage** · last updated 2 September 2026
+**JP-Startpage** · last updated 19 December 2026
 
 JP-Startpage has no server, no accounts, and no analytics. The developer
 receives nothing.
@@ -43,9 +43,11 @@ minutes while the page is open. What it sends depends on the mode:
 Your position is never stored and never transmitted to the developer.
 
 **Favicons.** Off by default. When switched on, the extension asks Google for
-an icon for each link's domain, which discloses those domains to Google.
-Addresses on internal networks are excluded and never sent. That covers IP
-literals and `.local`, `.lan`, `.internal` and `.home.arpa` hostnames.
+an icon for each link's domain, which discloses those domains to Google. The
+request carries the host name alone, so a path, query or password in the link
+stays on your machine. Addresses on internal networks are excluded and never
+sent. That covers IP literals, single-word hostnames, and `.local`, `.lan`,
+`.internal` and `.home.arpa` hostnames.
 
 **Remote quotes.** Only if you paste a URL into the quote source. The extension
 fetches that file from wherever you pointed it.

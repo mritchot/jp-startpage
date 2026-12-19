@@ -62,7 +62,7 @@ A hex only overrides the mode you are looking at. To set the other mode, switch 
 
 `TEXT` scales type from 60% to 160%. `HEIGHT` sets box height from 200 to 760px. The readout shows `CAPPED` when the window is too short (your setting is kept for when there is room again) and `AUTO` in `BOX GROWS TO TEXT` mode, where the text determines the height.
 
-`FAVICONS` shows a site icon beside each link; it is off by default. Turning it on asks Google for an icon per domain.
+`FAVICONS` shows a site icon beside each link; it is off by default. Turning it on asks Google for an icon per domain. While you edit a link, its icon is hidden until you close the row.
 
 **03 GREETING · 挨拶**
 
@@ -110,7 +110,7 @@ The browser tab title.
 
 **10 CONFIG · 設定**
 
-`EXPORT` downloads your whole setup as a `.json` file. `IMPORT` loads. Images are not included. `RESET DEFAULTS` at the bottom returns to default settings.
+`EXPORT` downloads your whole setup as a `.json` file. `IMPORT` loads. Images are not included. An import that would switch weather to `APPROX` or `PRECISE`, change the search engine, or turn `FAVICONS` on lists those changes and asks first. _Cancel_ loads the rest of the file without them. `RESET DEFAULTS` at the bottom returns to default settings.
 
 The line under the buttons reports the last action: `SAVED`, `LOADED`, `NOT A CONFIG FILE`, or `FAILED`.
 
