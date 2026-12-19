@@ -74,7 +74,7 @@ The active row is highlighted. Font size is fixed against the longest of the fou
 
 **04 WEATHER · 天気**
 
-`MANUAL` looks up whatever city you type. `APPROX` asks [ipapi.co](https://ipapi.co) to estimate your city from your IP address. `PRECISE` uses the browser's own location and needs you to allow location permissions. The `°C` / `°F` button converts. Forecasts come from [Open-Meteo](https://open-meteo.com), and is refreshed every 30 minutes.
+`MANUAL` looks up whatever city you type. `APPROX` asks [ipapi.co](https://ipapi.co) to estimate your city from your IP address. `PRECISE` uses the browser's own location and needs you to allow location permissions. The `°C` / `°F` button converts. Forecasts come from [Open-Meteo](https://open-meteo.com), and are refreshed every 30 minutes.
 
 The location readout shows `LOCATING…` while a position is being resolved, `NO LOCATION` when the browser refuses or cannot supply one, `NO PERMISSION` when the location permission is not granted, and `NO CONSENT` when Firefox's data-collection consent is missing. On Firefox, switching to `APPROX` or `PRECISE` may also raise that consent; declining it at the prompt leaves the mode unchanged. Picking `PRECISE` reloads the page when the location permission is granted while the page is open.
 
