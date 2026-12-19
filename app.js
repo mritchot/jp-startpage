@@ -862,8 +862,10 @@ function fetchWeather(force) {
   if (mode === 'approx') {
     geoAllowed(function (ok) {
       if (!ok) { geoFail('NO CONSENT'); return; }
-      /* IP lookup: no permission prompt, city name comes back with the position */
-      fetch('https://ipapi.co/json/')
+      /* IP lookup: no permission prompt, city name comes back with the position.
+         ipapi.co refuses a request that carries no Referer, so this one call
+         overrides the page's no-referrer policy and sends the origin only. */
+      fetch('https://ipapi.co/json/', { referrerPolicy: 'strict-origin-when-cross-origin' })
         .then(function (r) { return r.json(); })
         .then(function (j) {
           if (!j || j.latitude == null) throw 0;
