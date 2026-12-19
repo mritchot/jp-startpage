@@ -45,9 +45,9 @@ var BASE_ENGINES = [
   { id: 'w', name: 'WIKIPEDIA', url: 'https://en.wikipedia.org/w/index.php?search=%s' },
   { id: 'y', name: 'YOUTUBE',   url: 'https://www.youtube.com/results?search_query=%s' }
 ];
-function engineList() {
+function engineList(custom) {
   var l = BASE_ENGINES.slice();
-  var t = (S.engineCustom || '').trim();
+  var t = String((custom === undefined ? S.engineCustom : custom) || '').trim();
   /* the one navigation target outside safeUrl(), so it carries its own gate */
   if (t.indexOf('%s') >= 0 && /^https?:\/\//i.test(t)) l.push({ id: 'c', name: 'CUSTOM', url: t });
   return l;
@@ -1017,15 +1017,71 @@ function shaped(d, v, cur) {
   return out;
 }
 
-/* Imports and pulled payloads merge through this whitelist: only the keys
-   exportable() emits are accepted, so a crafted config can never set the
-   token, the gist id, or transient state. Cats are rebuilt field by field. */
-function applyConfig(o) {
-  var base = defaults();
+/* shaped() checks type only, so an enumerated setting is also held to its
+   allowed values. A value outside the list keeps the current one. */
+function ids(list) { return list.map(function (o) { return o.id; }); }
+var ENUMS = {
+  geoMode: ids(GEOMODES), unit: ['C', 'F'], align: ['top', 'center'],
+  themeMode: ['auto', 'dark', 'light'], fitMode: ['fit', 'grow'], greetMode: ['static', 'time'],
+  quoteSource: ids(QSOURCES), imgSched: ids(SCHED), quoteSched: ids(SCHED)
+};
+
+/* What a payload would set, without touching S. engine is checked last,
+   against the engines on offer once the payload's own template is in. */
+function configPlan(o) {
+  var base = defaults(), next = {};
   Object.keys(exportable()).forEach(function (k) {
     if (k === 'cats' || o[k] === undefined) return;
-    S[k] = shaped(base[k], o[k], S[k]);
+    var v = shaped(base[k], o[k], S[k]);
+    if (ENUMS[k] && ENUMS[k].indexOf(v) < 0) return;
+    next[k] = v;
   });
+  var custom = next.engineCustom !== undefined ? next.engineCustom : S.engineCustom;
+  if (next.engine !== undefined && ids(engineList(custom)).indexOf(next.engine) < 0) delete next.engine;
+  return next;
+}
+
+/* An import changes these only after a yes: each one starts requests to
+   another service or moves where searches go. */
+var GUARDED = ['geoMode', 'engine', 'engineCustom', 'linkIcons'];
+
+function engineHost(t) {
+  t = String(t || '').trim();
+  try { return new URL(t.replace(/%s/g, 'x')).hostname || t.slice(0, 80); }
+  catch (e) { return t.slice(0, 80); }
+}
+
+function importAsks(next) {
+  var out = [];
+  if (next.geoMode !== undefined && next.geoMode !== 'manual' && next.geoMode !== S.geoMode) {
+    out.push(next.geoMode === 'approx'
+      ? 'Weather location to APPROX, which sends your IP address to ipapi.co'
+      : 'Weather location to PRECISE, which reads this device\'s location');
+  }
+  var custom = next.engineCustom !== undefined ? next.engineCustom : S.engineCustom;
+  if (next.engine !== undefined && next.engine !== S.engine) {
+    var eng = engineList(custom).filter(function (e) { return e.id === next.engine; })[0];
+    out.push('Default search engine to ' + eng.name + (eng.id === 'c' ? ' (' + engineHost(eng.url) + ')' : ''));
+  }
+  if (next.engineCustom !== undefined && next.engineCustom.trim() !== String(S.engineCustom || '').trim()) {
+    out.push(next.engineCustom.trim()
+      ? 'Custom search engine to ' + engineHost(next.engineCustom)
+      : 'Custom search engine removed');
+  }
+  if (next.linkIcons === true && !S.linkIcons) {
+    out.push('Favicons to ON, which sends your link domains to Google');
+  }
+  return out;
+}
+
+/* Imports and pulled payloads merge through this whitelist: only the keys
+   exportable() emits are accepted, so a crafted config can never set the
+   token, the gist id, or transient state. Cats are rebuilt field by field.
+   hold lists settings that keep their current value. */
+function applyConfig(o, hold) {
+  var next = configPlan(o);
+  (hold || []).forEach(function (k) { delete next[k]; });
+  Object.keys(next).forEach(function (k) { S[k] = next[k]; });
   S.theme = sanitizeTheme(S.theme);
   var cats = sanitizeCats(o.cats);
   if (cats) S.cats = cats;
@@ -1048,7 +1104,11 @@ function cfgImportFile(file) {
     try {
       var o = JSON.parse(r.result);
       if (!o || typeof o !== 'object' || Array.isArray(o)) throw 0;
-      applyConfig(o);
+      var asks = importAsks(configPlan(o));
+      /* Cancel keeps the guarded settings as they are and imports the rest. */
+      applyConfig(o, asks.length && !window.confirm('This config file changes:\n\n- ' +
+        asks.join('\n- ') + '\n\nApply these changes? Cancel imports the rest of the file without them.')
+        ? GUARDED : null);
       cfgFlash('LOADED');
     } catch (e) { cfgFlash('NOT A CONFIG FILE'); }
   };
