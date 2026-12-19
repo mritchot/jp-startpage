@@ -1047,10 +1047,15 @@ function configPlan(o) {
    another service or moves where searches go. */
 var GUARDED = ['geoMode', 'engine', 'engineCustom', 'linkIcons'];
 
+/* The file controls this text, so it reaches the dialog on one line and
+   capped: whitespace and control characters fold to single spaces. */
 function engineHost(t) {
   t = String(t || '').trim();
-  try { return new URL(t.replace(/%s/g, 'x')).hostname || t.slice(0, 80); }
-  catch (e) { return t.slice(0, 80); }
+  var s;
+  try { s = new URL(t.replace(/%s/g, 'x')).hostname || t; }
+  catch (e) { s = t; }
+  s = Array.from(s.replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim());
+  return s.length > 60 ? s.slice(0, 60).join('').trim() + '...' : s.join('');
 }
 
 function importAsks(next) {
