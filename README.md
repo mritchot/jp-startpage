@@ -4,7 +4,7 @@ A browser startpage designed as a pseudo-Japanese terminal interface.
 
 It has full keyboard input. Press a category key to open its panel, press a link key to follow it, press `/` to search.
 
-Last Update: 2026.12.19
+Last Update: 2026.12.20
 
 [LIVE PREVIEW](https://mritchot.github.io/jp-startpage/)
 
