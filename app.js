@@ -839,6 +839,16 @@ function tzLabel(tz) {
   return seg.replace(/_/g, ' ').toUpperCase() || '';
 }
 
+/* The IP lookup's city name is untrusted text: a string or nothing, with
+   control characters and line or paragraph separators turned to spaces and
+   format characters such as bidi overrides removed, capped at 40 characters
+   after uppercasing, and written to the page only as textContent. */
+function placeName(s) {
+  if (typeof s !== 'string') return '';
+  var a = Array.from(s.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').replace(/\p{Cf}/gu, '').trim().toUpperCase());
+  return a.length > 40 ? a.slice(0, 40).join('').trim() : a.join('');
+}
+
 function forecastAt(lat, lon, label, key) {
   lat = Math.round(lat * 100) / 100;   /* ~1km: enough for a forecast, not a household */
   lon = Math.round(lon * 100) / 100;
@@ -891,16 +901,15 @@ function fetchWeather(force) {
     geoAllowed(function (ok) {
       if (!ok) { geoFail('NO CONSENT'); return; }
       /* IP lookup: no permission prompt, city name comes back with the position.
-         ipapi.co refuses a request that carries no Referer: a browser gets a
-         challenge page without CORS headers, other clients a 429. This one call
-         overrides the page's no-referrer policy and sends the origin only, which
-         serves a copy loaded over http(s). An extension page sends no Referer
-         in Chromium or Firefox, so the lookup fails there. */
-      fetch('https://ipapi.co/json/', { referrerPolicy: 'strict-origin-when-cross-origin' })
-        .then(function (r) { return r.json(); })
+         Tested 20-12-2026: this keyless GET returns 200 with CORS * and no Referer
+         from Chromium and Firefox extension pages and from http and https pages. */
+      fetch('https://free.freeipapi.com/api/v1/json', { credentials: 'omit', redirect: 'error' })
+        .then(function (r) { if (!r.ok) throw 0; return r.json(); })
         .then(function (j) {
-          if (!j || j.latitude == null) throw 0;
-          return forecastAt(j.latitude, j.longitude, String(j.city || '').toUpperCase(), key);
+          var lat = j && j.latitude, lon = j && j.longitude;
+          if (!(Number.isFinite(lat) && lat >= -90 && lat <= 90 &&
+                Number.isFinite(lon) && lon >= -180 && lon <= 180)) throw 0;
+          return forecastAt(lat, lon, placeName(j.cityName), key);
         })
         .catch(quiet);
     });
@@ -1093,7 +1102,7 @@ function importAsks(next) {
   var out = [];
   if (next.geoMode !== undefined && next.geoMode !== 'manual' && next.geoMode !== S.geoMode) {
     out.push(next.geoMode === 'approx'
-      ? 'Weather location to APPROX, which sends your IP address to ipapi.co'
+      ? 'Weather location to APPROX, which sends your IP address to FreeIPAPI'
       : 'Weather location to PRECISE, which reads this device\'s location');
   }
   var custom = next.engineCustom !== undefined ? next.engineCustom : S.engineCustom;
