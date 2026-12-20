@@ -851,7 +851,11 @@ function placeName(s) {
   return a.length > 40 ? a.slice(0, 40).join('').trim() : a.join('');
 }
 
-function forecastAt(lat, lon, label, key) {
+/* seq is the fetchWeather call this forecast belongs to. Only the newest one
+   may ask for a forecast or show one: an older lookup that answers late would
+   otherwise replace a newer place name, forecast or failure. */
+function forecastAt(lat, lon, label, key, seq) {
+  if (seq !== _wxSeq) return Promise.resolve();
   lat = Math.round(lat * 100) / 100;   /* ~1km: enough for a forecast, not a household */
   lon = Math.round(lon * 100) / 100;
   return fetch('https://api.open-meteo.com/v1/forecast?forecast_days=1&timezone=auto' +
@@ -860,7 +864,7 @@ function forecastAt(lat, lon, label, key) {
     '&daily=temperature_2m_max,temperature_2m_min')
     .then(function (r) { return r.json(); })
     .then(function (f) {
-      if (_wxKey !== key) return;   /* a newer mode/city fetch has since run; do not overwrite it */
+      if (seq !== _wxSeq) return;   /* a newer fetch has since run; do not overwrite it */
       if (!f || !f.current || !f.daily) throw 0;
       var code = WMO[f.current.weather_code] || ['—', '—'];
       var wx = {
@@ -920,7 +924,7 @@ function fetchWeather(force) {
           var lat = j && j.latitude, lon = j && j.longitude;
           if (!(Number.isFinite(lat) && lat >= -90 && lat <= 90 &&
                 Number.isFinite(lon) && lon >= -180 && lon <= 180)) throw 0;
-          forecastAt(lat, lon, placeName(j.cityName), key).catch(quiet);
+          forecastAt(lat, lon, placeName(j.cityName), key, seq).catch(quiet);
         })
         .catch(function () {
           /* A network error, a non-2xx answer, a bad body or no answer in 10 s.
@@ -947,7 +951,7 @@ function fetchWeather(force) {
       navigator.geolocation.getCurrentPosition(
         function (pos) {
           clearTimeout(guard);
-          forecastAt(pos.coords.latitude, pos.coords.longitude, '', key).catch(quiet);
+          forecastAt(pos.coords.latitude, pos.coords.longitude, '', key, seq).catch(quiet);
         },
         function (err) {
           /* denied or unavailable: without this the tray reads LOCATING… forever */
@@ -966,7 +970,7 @@ function fetchWeather(force) {
     .then(function (g) {
       var p = g && g.results && g.results[0];
       if (!p) throw 0;
-      return forecastAt(p.latitude, p.longitude, city.toUpperCase(), key);
+      return forecastAt(p.latitude, p.longitude, city.toUpperCase(), key, seq);
     })
     .catch(quiet);
 }
