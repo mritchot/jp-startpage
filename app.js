@@ -903,7 +903,9 @@ function forecastAt(lat, lon, label, key, seq) {
         localStorage.setItem(WX_KEY, JSON.stringify({ key: key, at: Date.now(), wx: WX, label: WX_LABEL }));
       } catch (e) {}
       paint();
-      if (S.trayOpen) renderTray();   /* the location readout is built from WX_LABEL */
+      /* The location readout is built from WX_LABEL. MANUAL has no readout,
+         only the city field, which a rebuild would recreate mid-edit. */
+      if (S.trayOpen && key.indexOf('city:') !== 0) renderTray();
       if (S.themeMode === 'auto') applyTheme();
     }, function (e) { clearTimeout(guard); throw e; });
 }
