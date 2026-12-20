@@ -43,7 +43,8 @@ input,select,button,textarea{font-family:'IBM Plex Mono',ui-monospace,monospace}
 
 /* ---- weather ---- */
 .wx{position:fixed;bottom:34px;left:40px;display:flex;flex-direction:column;gap:8px;z-index:20}
-.wx-city{font-size:9px;letter-spacing:2.6px;color:var(--dim)}
+.wx-city{font-size:9px;letter-spacing:2.6px;color:var(--dim);max-width:calc(100vw - 80px);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wx-row{display:flex;align-items:baseline;gap:11px}
 .wx-temp{font-family:'DotGothic16',monospace;font-size:30px;line-height:1;color:var(--accent)}
 .wx-cond{font-size:10px;letter-spacing:2.4px;color:var(--fg)}

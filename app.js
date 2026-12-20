@@ -2371,7 +2371,8 @@ function renderTray() {
           WX_LABEL === 'NO CONSENT'
             ? h('div', { c: 'in', s: 'color:var(--dim);cursor:pointer', t: WX_LABEL, btn: 1,
                 on: { click: function () { pickGeo(S.geoMode); } } })
-            : h('div', { c: 'in', s: 'color:var(--dim)', t: WX_LABEL || 'LOCATING…' }),
+            : h('div', { c: 'in', s: 'color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis',
+                t: WX_LABEL || 'LOCATING…' }),
           unitBtn
         ])
   ]);
