@@ -820,7 +820,9 @@ function pickGeo(id) {
     set({ geoMode: id });
     if (id !== 'precise') { fetchWeather(true); return; }
     geoState(function (s) {
-      if (s === 'denied') { geoFail('NO PERMISSION'); return; }
+      /* No fetch starts here, so cancel the one in flight: an APPROX lookup
+         that lands later would otherwise replace NO PERMISSION. */
+      if (s === 'denied') { _wxKey = null; _wxSeq++; geoFail('NO PERMISSION'); return; }
       /* A grant this document did not load with cannot always reach
          navigator.geolocation, whether it came from a doorhanger or
          from the browser's own settings. Reloading is what makes
