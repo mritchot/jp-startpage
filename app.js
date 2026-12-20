@@ -884,7 +884,11 @@ function forecastAt(lat, lon, label, key, seq) {
     });
 }
 
-function fetchWeather(force) {
+/* fresh is the 30-minute refresh. The cache it reads is usually its own last
+   forecast, a few seconds under 30 minutes old, so with the full window it
+   skipped every other refresh. It takes a cache under 25 minutes old only,
+   which another open tab wrote. A new tab reads the cache for 30 minutes. */
+function fetchWeather(force, fresh) {
   var mode = S.geoMode || 'manual';
   var city = (S.city || '').trim();
   var key = mode === 'manual' ? 'city:' + city.toUpperCase() : mode;
@@ -898,7 +902,7 @@ function fetchWeather(force) {
 
   try {
     var c = JSON.parse(localStorage.getItem(WX_KEY) || 'null');
-    if (c && c.key === key && Date.now() - c.at < 1800000) {
+    if (c && c.key === key && Date.now() - c.at < (fresh ? 1500000 : 1800000)) {
       WX = c.wx; if (c.label) WX_LABEL = c.label;
       paint();
       if (S.trayOpen) renderTray();   /* the location readout is built from WX_LABEL */
@@ -2674,7 +2678,7 @@ function boot() {
     tickQuoteRotation();
   }, 1000);
 
-  setInterval(function () { fetchWeather(true); }, 1800000);
+  setInterval(function () { fetchWeather(true, true); }, 1800000);
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
