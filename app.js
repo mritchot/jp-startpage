@@ -1607,7 +1607,7 @@ function mark(name, key) {
    split, so credentials, port, path, query and fragment never leave with it.
    IP literals, single-label names and special-use or private suffixes get no
    icon. A suffix matches whole labels: foo.example gets none, example.com does. */
-var PRIVATE_SUFFIX = /(^|\.)(localhost|local|localdomain|lan|internal|intranet|private|home|home\.arpa|corp|test|invalid|example|onion)$/;
+var PRIVATE_SUFFIX = /(^|\.)(localhost|local|localdomain|lan|internal|intranet|private|home|corp|test|invalid|example|onion|alt|arpa)$/;
 function faviconFor(url) {
   if (!S.linkIcons) return '';
   var host;
