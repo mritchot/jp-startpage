@@ -722,7 +722,7 @@ function pullQuotes() {
 /* ------------------------------------------------------------------ *
  * weather — Open-Meteo, no key required; static values stand in on failure
  * ------------------------------------------------------------------ */
-var _wxKey = null, WX_LABEL = '';
+var _wxKey = null, _wxSeq = 0, WX_LABEL = '';
 var GEOMODES = [
   { id: 'manual',  label: 'MANUAL'  },
   { id: 'approx',  label: 'APPROX'  },
@@ -884,6 +884,7 @@ function fetchWeather(force) {
   var key = mode === 'manual' ? 'city:' + city.toUpperCase() : mode;
   if (!force && _wxKey === key) return;
   _wxKey = key;
+  var seq = ++_wxSeq;   /* every APPROX lookup shares one key; this marks the newest fetch */
 
   try {
     var c = JSON.parse(localStorage.getItem(WX_KEY) || 'null');
@@ -900,18 +901,29 @@ function fetchWeather(force) {
   if (mode === 'approx') {
     geoAllowed(function (ok) {
       if (!ok) { geoFail('NO CONSENT'); return; }
+      var ctl = new AbortController();
+      var guard = setTimeout(function () { ctl.abort(); }, 10000);
       /* IP lookup: no permission prompt, city name comes back with the position.
          Tested 20-12-2026: this keyless GET returns 200 with CORS * and no Referer
          from Chromium and Firefox extension pages and from http and https pages. */
-      fetch('https://free.freeipapi.com/api/v1/json', { credentials: 'omit', redirect: 'error' })
+      fetch('https://free.freeipapi.com/api/v1/json', { credentials: 'omit', redirect: 'error', signal: ctl.signal })
         .then(function (r) { if (!r.ok) throw 0; return r.json(); })
         .then(function (j) {
+          clearTimeout(guard);
           var lat = j && j.latitude, lon = j && j.longitude;
           if (!(Number.isFinite(lat) && lat >= -90 && lat <= 90 &&
                 Number.isFinite(lon) && lon >= -180 && lon <= 180)) throw 0;
-          return forecastAt(lat, lon, placeName(j.cityName), key);
+          forecastAt(lat, lon, placeName(j.cityName), key).catch(quiet);
         })
-        .catch(quiet);
+        .catch(function () {
+          /* A network error, a non-2xx answer, a bad body or no answer in 10 s.
+             Without this the tray reads LOCATING… forever. geoFail changes only
+             the label, so a forecast already on screen stays. Only the newest
+             fetch may set it: a stale lookup's abort would otherwise overwrite
+             a newer APPROX answer or a mode picked since. */
+          clearTimeout(guard);
+          if (seq === _wxSeq) geoFail('NO LOCATION');
+        });
     });
     return;
   }
