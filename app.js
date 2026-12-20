@@ -885,6 +885,10 @@ function fetchWeather(force) {
   if (!force && _wxKey === key) return;
   _wxKey = key;
   var seq = ++_wxSeq;   /* every APPROX lookup shares one key; this marks the newest fetch */
+  /* Only the newest fetch may show a failure. An older lookup that fails late,
+     such as a PRECISE fix that times out after APPROX was picked, would
+     otherwise overwrite the newer answer or a mode picked since. */
+  var fail = function (msg) { if (seq === _wxSeq) geoFail(msg); };
 
   try {
     var c = JSON.parse(localStorage.getItem(WX_KEY) || 'null');
@@ -900,7 +904,7 @@ function fetchWeather(force) {
 
   if (mode === 'approx') {
     geoAllowed(function (ok) {
-      if (!ok) { geoFail('NO CONSENT'); return; }
+      if (!ok) { fail('NO CONSENT'); return; }
       var ctl = new AbortController();
       var guard = setTimeout(function () { ctl.abort(); }, 10000);
       /* IP lookup: no permission prompt, city name comes back with the position.
@@ -918,11 +922,9 @@ function fetchWeather(force) {
         .catch(function () {
           /* A network error, a non-2xx answer, a bad body or no answer in 10 s.
              Without this the tray reads LOCATING… forever. geoFail changes only
-             the label, so a forecast already on screen stays. Only the newest
-             fetch may set it: a stale lookup's abort would otherwise overwrite
-             a newer APPROX answer or a mode picked since. */
+             the label, so a forecast already on screen stays. */
           clearTimeout(guard);
-          if (seq === _wxSeq) geoFail('NO LOCATION');
+          fail('NO LOCATION');
         });
     });
     return;
@@ -930,14 +932,14 @@ function fetchWeather(force) {
 
   if (mode === 'precise') {
     geoAllowed(function (ok) {
-      if (!ok) { geoFail('NO CONSENT'); return; }
-      if (!navigator.geolocation) { geoFail('NO LOCATION'); return; }
+      if (!ok) { fail('NO CONSENT'); return; }
+      if (!navigator.geolocation) { fail('NO LOCATION'); return; }
       /* The option below cannot bound this call. Per the Geolocation spec the
          timeout covers only the position acquisition, never the wait for
          permission, so a permission that never resolves fires neither
          callback and the readout waits forever. This guard is what ends it. */
       var guard = setTimeout(function () {
-        geoState(function (s) { geoFail(s === 'granted' || s === null ? 'NO LOCATION' : 'NO PERMISSION'); });
+        geoState(function (s) { fail(s === 'granted' || s === null ? 'NO LOCATION' : 'NO PERMISSION'); });
       }, 12000);
       navigator.geolocation.getCurrentPosition(
         function (pos) {
@@ -947,7 +949,7 @@ function fetchWeather(force) {
         function (err) {
           /* denied or unavailable: without this the tray reads LOCATING… forever */
           clearTimeout(guard);
-          geoFail(err && err.code === 1 ? 'NO PERMISSION' : 'NO LOCATION');
+          fail(err && err.code === 1 ? 'NO PERMISSION' : 'NO LOCATION');
         },
         { timeout: 10000, maximumAge: 600000 }
       );
