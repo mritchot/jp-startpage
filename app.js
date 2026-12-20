@@ -908,7 +908,9 @@ function fetchWeather(force, fresh) {
     if (c && c.key === key && Date.now() - c.at < (fresh ? 1500000 : 1800000)) {
       WX = c.wx; if (c.label) WX_LABEL = c.label;
       paint();
-      if (S.trayOpen) renderTray();   /* the location readout is built from WX_LABEL */
+      /* The location readout is built from WX_LABEL. MANUAL has no readout,
+         only the city field, which a rebuild would recreate mid-edit. */
+      if (S.trayOpen && mode !== 'manual') renderTray();
       if (S.themeMode === 'auto') applyTheme();
       return;
     }
