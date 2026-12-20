@@ -858,12 +858,15 @@ function forecastAt(lat, lon, label, key, seq) {
   if (seq !== _wxSeq) return Promise.resolve();
   lat = Math.round(lat * 100) / 100;   /* ~1km: enough for a forecast, not a household */
   lon = Math.round(lon * 100) / 100;
+  var ctl = new AbortController();
+  var guard = setTimeout(function () { ctl.abort(); }, 10000);   /* an answer in 10 s, or a failure */
   return fetch('https://api.open-meteo.com/v1/forecast?forecast_days=1&timezone=auto' +
     '&latitude=' + lat + '&longitude=' + lon +
     '&current=temperature_2m,weather_code' +
-    '&daily=temperature_2m_max,temperature_2m_min')
+    '&daily=temperature_2m_max,temperature_2m_min', { signal: ctl.signal })
     .then(function (r) { return r.json(); })
     .then(function (f) {
+      clearTimeout(guard);
       if (seq !== _wxSeq) return;   /* a newer fetch has since run; do not overwrite it */
       if (!f || !f.current || !f.daily) throw 0;
       var code = WMO[f.current.weather_code] || ['—', '—'];
@@ -881,7 +884,7 @@ function forecastAt(lat, lon, label, key, seq) {
       paint();
       if (S.trayOpen) renderTray();   /* the location readout is built from WX_LABEL */
       if (S.themeMode === 'auto') applyTheme();
-    });
+    }, function (e) { clearTimeout(guard); throw e; });
 }
 
 /* fresh is the 30-minute refresh. The cache it reads is usually its own last
@@ -912,6 +915,15 @@ function fetchWeather(force, fresh) {
   } catch (e) {}
 
   var quiet = function () { /* leave whatever is already on screen */ };
+  /* The position resolved but the forecast failed or got no answer in 10 s.
+     Without this the readout stays at LOCATING… It ends at the place name
+     when one is known, otherwise at NO LOCATION. The forecast already on
+     screen stays. */
+  var noForecast = function (label) {
+    if (seq !== _wxSeq) return;
+    var place = label || (/^NO (LOCATION|CONSENT|PERMISSION)$/.test(WX_LABEL) ? '' : WX_LABEL);
+    if ((place || 'NO LOCATION') !== WX_LABEL) geoFail(place || 'NO LOCATION');
+  };
 
   if (mode === 'approx') {
     geoAllowed(function (ok) {
@@ -928,7 +940,8 @@ function fetchWeather(force, fresh) {
           var lat = j && j.latitude, lon = j && j.longitude;
           if (!(Number.isFinite(lat) && lat >= -90 && lat <= 90 &&
                 Number.isFinite(lon) && lon >= -180 && lon <= 180)) throw 0;
-          forecastAt(lat, lon, placeName(j.cityName), key, seq).catch(quiet);
+          var place = placeName(j.cityName);
+          forecastAt(lat, lon, place, key, seq).catch(function () { noForecast(place); });
         })
         .catch(function () {
           /* A network error, a non-2xx answer, a bad body or no answer in 10 s.
@@ -955,7 +968,7 @@ function fetchWeather(force, fresh) {
       navigator.geolocation.getCurrentPosition(
         function (pos) {
           clearTimeout(guard);
-          forecastAt(pos.coords.latitude, pos.coords.longitude, '', key, seq).catch(quiet);
+          forecastAt(pos.coords.latitude, pos.coords.longitude, '', key, seq).catch(function () { noForecast(''); });
         },
         function (err) {
           /* denied or unavailable: without this the tray reads LOCATING… forever */
