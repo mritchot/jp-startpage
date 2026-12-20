@@ -40,7 +40,9 @@ minutes while the page is open. What it sends depends on the mode:
   only while `PRECISE` is selected. Coordinates are rounded to roughly one
   kilometer before the forecast request is made.
 
-Your position is never stored and never transmitted to the developer.
+Your browser's local storage keeps the last place name and forecast, and a new
+tab reuses them for up to 30 minutes. Your position is never transmitted to the
+developer.
 
 **Favicons.** Off by default. When switched on, the extension asks Google for
 an icon for each link's domain, which discloses those domains to Google. The
@@ -58,6 +60,10 @@ fetches that file from wherever you pointed it.
 Gist under a personal access token that you create and paste in. The token is
 stored solely in your browser, and is deliberately excluded from both the
 config export and every synced payload.
+
+Requests to Open-Meteo, FreeIPAPI and GitHub carry an `Origin` header that
+names the extension: Chrome sends the extension's ID, and Firefox sends an ID
+it creates for each installation.
 
 ## What is never collected
 
