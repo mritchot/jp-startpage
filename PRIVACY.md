@@ -31,9 +31,9 @@ minutes while the page is open. What it sends depends on the mode:
 
 - `MANUAL`, the default, sends only the city name, which is `TOKYO` until you
   change it.
-- `APPROX` first asks [ipapi.co](https://ipapi.co) to estimate your position
-  from your IP address. Any web request necessarily discloses your IP to the
-  service you contact; this one uses it to return an approximate city.
+- `APPROX` first asks [FreeIPAPI](https://freeipapi.com/privacy) to estimate
+  your position from your IP address. FreeIPAPI receives your IP address and
+  the usual request headers. It returns an approximate city.
 - `PRECISE` reads your location from the browser's own location service.
   Chrome grants the `geolocation` permission at install; Firefox asks the
   first time you select this mode. Either way the extension reads a position
