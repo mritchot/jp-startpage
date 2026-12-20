@@ -804,6 +804,34 @@ function geoFail(msg) {
   if (S.trayOpen) renderTray();
 }
 
+/* Only Firefox reports NO CONSENT. While it shows, the tray readout and the
+   weather line both ask again. */
+function wxAsks() { return S.geoMode !== 'manual' && WX_LABEL === 'NO CONSENT'; }
+
+/* The mode buttons and both NO CONSENT statuses land here, and each calls it
+   straight from its own input handler, so askGeo's request runs inside that
+   gesture. An import cannot ask: its file read finishes outside any gesture,
+   which is why it can leave the readout at NO CONSENT. */
+function pickGeo(id) {
+  if (id === 'manual') { WX_LABEL = ''; set({ geoMode: 'manual' }); fetchWeather(true); return; }
+  askGeo(id === 'precise', function (ok) {
+    if (!ok) return;
+    WX_LABEL = '';
+    set({ geoMode: id });
+    if (id !== 'precise') { fetchWeather(true); return; }
+    geoState(function (s) {
+      if (s === 'denied') { geoFail('NO PERMISSION'); return; }
+      /* A grant this document did not load with cannot always reach
+         navigator.geolocation, whether it came from a doorhanger or
+         from the browser's own settings. Reloading is what makes
+         PRECISE work on the click instead of on the next new tab, and
+         every setting is already persisted by the set() above. */
+      if (s === 'granted' && _geoAtBoot && _geoAtBoot !== 'granted') { location.reload(); return; }
+      fetchWeather(true);
+    });
+  });
+}
+
 /* Open-Meteo returns an IANA zone, so the last segment gives a usable place
    name without a second round trip to a reverse geocoder. */
 function tzLabel(tz) {
@@ -1647,7 +1675,16 @@ function buildShell() {
     set({ quoteIdx: (S.quoteIdx + 1) % QUOTES.length });
   } } }, [D.quoteT, D.quoteA]);
 
-  D.wxCity = h('div', { c: 'wx-city' });
+  /* While the line reads NO CONSENT it asks for consent like the tray readout.
+     paint() sets the role, because every change to WX_LABEL reaches this line
+     through paint(). */
+  D.wxCity = h('div', { c: 'wx-city', on: {
+    click: function () { if (wxAsks()) pickGeo(S.geoMode); },
+    keydown: function (ev) {
+      if (!wxAsks() || typing()) return;
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pickGeo(S.geoMode); }
+    }
+  } });
   D.wxTemp = h('span', { c: 'wx-temp' });
   D.wxCond = h('span', { c: 'wx-cond' });
   D.wxHilo = h('div', { c: 'wx-hilo' });
@@ -1771,6 +1808,12 @@ function paint() {
 
   var conv = function (v) { return S.unit === 'C' ? v : Math.round(v * 9 / 5 + 32); };
   D.wxCity.textContent = ((S.geoMode === 'manual' ? S.city : (WX_LABEL || S.city)) || '—') + ' · 天気';
+  var ask = wxAsks();
+  if (ask !== D.wxCity.hasAttribute('role')) {   /* attributes change only when the state does */
+    if (ask) { D.wxCity.setAttribute('role', 'button'); D.wxCity.setAttribute('tabindex', '0'); }
+    else { D.wxCity.removeAttribute('role'); D.wxCity.removeAttribute('tabindex'); }
+    D.wxCity.style.cursor = ask ? 'pointer' : '';
+  }
   D.wxTemp.textContent = conv(WX.c) + '°';
   D.wxCond.textContent = WX.cond + ' ' + WX.kana;
   D.wxHilo.textContent = 'H ' + conv(WX.hi) + '° / L ' + conv(WX.lo) + '°';
@@ -2259,25 +2302,8 @@ function renderTray() {
   var s04 = sec(null, [
     head('04 WEATHER · 天気'),
     h('div', { c: 'row' }, GEOMODES.map(function (o) {
-      return h('div', { c: 'opt' + (S.geoMode === o.id ? ' on' : ''), t: o.label, btn: 1, on: { click: function () {
-        if (o.id === 'manual') { WX_LABEL = ''; set({ geoMode: 'manual' }); fetchWeather(true); return; }
-        askGeo(o.id === 'precise', function (ok) {
-          if (!ok) return;
-          WX_LABEL = '';
-          set({ geoMode: o.id });
-          if (o.id !== 'precise') { fetchWeather(true); return; }
-          geoState(function (s) {
-            if (s === 'denied') { geoFail('NO PERMISSION'); return; }
-            /* A grant this document did not load with cannot always reach
-               navigator.geolocation, whether it came from a doorhanger or
-               from the browser's own settings. Reloading is what makes
-               PRECISE work on the click instead of on the next new tab, and
-               every setting is already persisted by the set() above. */
-            if (s === 'granted' && _geoAtBoot && _geoAtBoot !== 'granted') { location.reload(); return; }
-            fetchWeather(true);
-          });
-        });
-      } } });
+      return h('div', { c: 'opt' + (S.geoMode === o.id ? ' on' : ''), t: o.label, btn: 1,
+        on: { click: function () { pickGeo(o.id); } } });
     })),
     S.geoMode === 'manual'
       ? h('div', { c: 'row' }, [
@@ -2289,7 +2315,11 @@ function renderTray() {
           unitBtn
         ])
       : h('div', { c: 'row' }, [
-          h('div', { c: 'in', s: 'color:var(--dim)', t: WX_LABEL || 'LOCATING…' }),
+          /* Only Firefox reports NO CONSENT. There the readout asks again. */
+          WX_LABEL === 'NO CONSENT'
+            ? h('div', { c: 'in', s: 'color:var(--dim);cursor:pointer', t: WX_LABEL, btn: 1,
+                on: { click: function () { pickGeo(S.geoMode); } } })
+            : h('div', { c: 'in', s: 'color:var(--dim)', t: WX_LABEL || 'LOCATING…' }),
           unitBtn
         ])
   ]);
