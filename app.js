@@ -749,13 +749,20 @@ function geoOptional() {
     return !!op && op.indexOf('geolocation') !== -1;
   } catch (e) { return false; }
 }
+/* True while a consent request waits on Firefox's prompt. Firefox queues a
+   second request behind the first and shows its prompt once the first is
+   answered, even after a grant, so a second ask is dropped until then. A
+   dismissed prompt settles as a refusal, which clears it. */
+var _geoAsking = false;
 function askGeo(precise, cb) {
-  var done = psOnce(cb);
+  if (_geoAsking) return;
+  var done = psOnce(function (ok) { _geoAsking = false; cb(ok); });
   try {
     var ff = typeof browser !== 'undefined' && browser.permissions && browser.permissions.request;
     if (!ff) { done(true); return; }
     var req = { data_collection: ['locationInfo'] };
     if (precise && geoOptional()) req.permissions = ['geolocation'];
+    _geoAsking = true;
     var r = browser.permissions.request(req, function (ok) {
       done(!!ok && !(browser.runtime && browser.runtime.lastError));
     });
@@ -808,16 +815,30 @@ function geoFail(msg) {
    weather line both ask again. */
 function wxAsks() { return S.geoMode !== 'manual' && WX_LABEL === 'NO CONSENT'; }
 
+/* After a grant the NO CONSENT status that asked is no longer a control: the
+   tray rebuilds its readout as plain text and the weather line loses its
+   button role. Focus moves to the selected mode in the tray, or from the
+   weather line to CONFIG, the next control after it, instead of falling to
+   the page. Focus the user has moved elsewhere meanwhile stays there. */
+function geoRefocus(from) {
+  var a = document.activeElement;
+  if (a && a !== from && a !== document.body) return;
+  var to = from !== D.wxCity && D.tray && D.tray.querySelector('[data-k="geo-' + S.geoMode + '"]');
+  (to || D.cfgBtn).focus();
+}
+
 /* The mode buttons and both NO CONSENT statuses land here, and each calls it
    straight from its own input handler, so askGeo's request runs inside that
    gesture. An import cannot ask: its file read finishes outside any gesture,
-   which is why it can leave the readout at NO CONSENT. */
-function pickGeo(id) {
+   which is why it can leave the readout at NO CONSENT. from is the NO CONSENT
+   status that asked, if one did. */
+function pickGeo(id, from) {
   if (id === 'manual') { WX_LABEL = ''; set({ geoMode: 'manual' }); fetchWeather(true); return; }
   askGeo(id === 'precise', function (ok) {
     if (!ok) return;
     WX_LABEL = '';
     set({ geoMode: id });
+    if (from) geoRefocus(from);
     if (id !== 'precise') { fetchWeather(true); return; }
     geoState(function (s) {
       /* No fetch starts here, so cancel the one in flight: an APPROX lookup
@@ -1731,10 +1752,11 @@ function buildShell() {
      paint() sets the role, because every change to WX_LABEL reaches this line
      through paint(). */
   D.wxCity = h('div', { c: 'wx-city', on: {
-    click: function () { if (wxAsks()) pickGeo(S.geoMode); },
+    click: function () { if (wxAsks()) pickGeo(S.geoMode, D.wxCity); },
     keydown: function (ev) {
       if (!wxAsks() || typing()) return;
-      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pickGeo(S.geoMode); }
+      /* a held key repeats keydown; it asks once */
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); if (!ev.repeat) pickGeo(S.geoMode, D.wxCity); }
     }
   } });
   D.wxTemp = h('span', { c: 'wx-temp' });
@@ -2354,8 +2376,9 @@ function renderTray() {
   var s04 = sec(null, [
     head('04 WEATHER · 天気'),
     h('div', { c: 'row' }, GEOMODES.map(function (o) {
+      /* data-k lets focus on a mode survive the rebuild a forecast triggers */
       return h('div', { c: 'opt' + (S.geoMode === o.id ? ' on' : ''), t: o.label, btn: 1,
-        on: { click: function () { pickGeo(o.id); } } });
+        a: { 'data-k': 'geo-' + o.id }, on: { click: function () { pickGeo(o.id); } } });
     })),
     S.geoMode === 'manual'
       ? h('div', { c: 'row' }, [
@@ -2370,7 +2393,14 @@ function renderTray() {
           /* Only Firefox reports NO CONSENT. There the readout asks again. */
           WX_LABEL === 'NO CONSENT'
             ? h('div', { c: 'in', s: 'color:var(--dim);cursor:pointer', t: WX_LABEL, btn: 1,
-                on: { click: function () { pickGeo(S.geoMode); } } })
+                on: {
+                  click: function (ev) { pickGeo(S.geoMode, ev.currentTarget); },
+                  /* Runs before the button's own Enter and Space handler: a
+                     held key repeats keydown, and the repeats do not ask. */
+                  keydown: function (ev) {
+                    if (ev.repeat && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); ev.stopImmediatePropagation(); }
+                  }
+                } })
             : h('div', { c: 'in', s: 'color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis',
                 t: WX_LABEL || 'LOCATING…' }),
           unitBtn
