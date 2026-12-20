@@ -895,6 +895,7 @@ function fetchWeather(force) {
     if (c && c.key === key && Date.now() - c.at < 1800000) {
       WX = c.wx; if (c.label) WX_LABEL = c.label;
       paint();
+      if (S.trayOpen) renderTray();   /* the location readout is built from WX_LABEL */
       if (S.themeMode === 'auto') applyTheme();
       return;
     }
