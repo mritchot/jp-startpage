@@ -891,8 +891,11 @@ function fetchWeather(force) {
     geoAllowed(function (ok) {
       if (!ok) { geoFail('NO CONSENT'); return; }
       /* IP lookup: no permission prompt, city name comes back with the position.
-         ipapi.co refuses a request that carries no Referer, so this one call
-         overrides the page's no-referrer policy and sends the origin only. */
+         ipapi.co refuses a request that carries no Referer: a browser gets a
+         challenge page without CORS headers, other clients a 429. This one call
+         overrides the page's no-referrer policy and sends the origin only, which
+         serves a copy loaded over http(s). An extension page sends no Referer
+         in Chromium or Firefox, so the lookup fails there. */
       fetch('https://ipapi.co/json/', { referrerPolicy: 'strict-origin-when-cross-origin' })
         .then(function (r) { return r.json(); })
         .then(function (j) {
