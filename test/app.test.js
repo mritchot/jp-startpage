@@ -608,6 +608,33 @@ test('a link row stays open while another tab changes the panels, until its link
   assert.deepEqual([names(S.cats[0].links), row()], ['notion linear', null]);
 });
 
+test('links keep their places when two tabs change a panel before either knows', async () => {
+  const rename = (from, to) => (t) => { t.press('Edit ' + from); t.type('el-l', to); t.press('Done editing'); };
+  const add = (t) => { t.type('nl', 'new'); t.press('ADD'); };
+  const move = (label, clientY) => (t) => {
+    const row = t.button('Edit ' + label).parentNode;
+    row.fire('dragstart', { clientY: 100, dataTransfer: { setData() {} } });
+    row.fire('dragover', { clientY });
+    row.fire('dragend');
+  };
+  for (const [one, other, after] of [
+    [rename('drive', 'files'), (t) => t.press('Remove gmail'), 'calendar files notion linear'],
+    [rename('calendar', 'diary'), rename('gmail', 'mail'), 'mail diary drive notion linear'],
+    [rename('linear', 'tasks'), add, 'gmail calendar drive notion tasks new'],
+    [rename('calendar', 'diary'), move('gmail', 5), 'diary drive notion linear gmail'],
+    [add, move('linear', -1), 'linear gmail calendar drive notion new']
+  ]) {
+    for (const order of [[one, other], [other, one]]) {
+      const b = new Browser(), tabs = [await b.open(), await b.open()];
+      tabs.forEach((t) => t.press('Config'));
+      tabs.forEach((t, i) => order[i](t));
+      await settle();
+      await b.wait(1500);
+      tabs.forEach((t) => assert.equal(names(t.peek('S').cats[0].links), after));
+    }
+  }
+});
+
 test('a press on a panel tab opens the panel while another tab saves', async () => {
   const b = new Browser(), tab = await b.open(), c = await b.open(), S = tab.peek('S');
   const panel = tab.button('workspace');

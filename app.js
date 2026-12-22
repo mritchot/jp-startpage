@@ -282,14 +282,23 @@ function merge(base, mine, theirs) {
 
 /* A panel and an image are known by id, a link by what it holds. An item that
    either side removed is out, and one that either side added is in. The order
-   is the one here, unless only the other side moved something. */
+   is the one here, unless only the other side moved something. Of the items
+   that only one side has, a changed link takes the place of the old one, and
+   another comes right after the item it follows there, or last if it ends the
+   list there. */
 function mergeList(base, mine, theirs) {
   var keys = function (l) { return l.map(function (x) { return x.id || linkKey(x); }); };
   var b = keys(base), m = keys(mine), t = keys(theirs);
-  var kept = function (k) { return b.indexOf(k) >= 0 && m.indexOf(k) >= 0 && t.indexOf(k) >= 0; };
-  var was = b.filter(kept), here = alike(m.filter(kept), was) && !alike(t.filter(kept), was) ? t : m;
-  return here.concat((here === m ? t : m).filter(function (k) { return here.indexOf(k) < 0; }))
-    .filter(function (k) { return kept(k) || b.indexOf(k) < 0; })
+  var on = function (l) { return function (k) { return l.indexOf(k) >= 0; }; };
+  var moved = function (l) { return !alike(l.filter(on(b)), b.filter(on(l))); };
+  var here = moved(t) && !moved(m) ? t : m, there = here === m ? t : m, all = here.slice();
+  there.forEach(function (k, i) {
+    if (on(here)(k)) return;
+    var at = on(b)(k) || on(there)(b[i]) ? -1 : all.indexOf(b[i]);
+    if (at < 0) at = there.slice(i + 1).some(on(here)) ? all.indexOf(there[i - 1]) + 1 : all.length;
+    all.splice(at, 0, k);
+  });
+  return all.filter(function (k) { return b.indexOf(k) < 0 || on(m)(k) && on(t)(k); })
     .map(function (k) { return merge(base[b.indexOf(k)], mine[m.indexOf(k)], theirs[t.indexOf(k)]); });
 }
 
