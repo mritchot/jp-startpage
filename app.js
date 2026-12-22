@@ -387,7 +387,6 @@ function fieldEdit(patch, opt) {
   Object.assign(S, patch);
   if (opt.theme) applyTheme(); else applySizing();
   if (opt.rail) renderPanels();      /* a name/key/link edit shows in the rail */
-  if (opt.quotes) applyQuotes();
   paint();
   persist();
 }
@@ -1145,7 +1144,6 @@ function forecastAt(lat, lon, label, key, seq) {
       /* The location readout is built from WX_LABEL. MANUAL has no readout,
          only the city field, which a rebuild would recreate mid-edit. */
       if (S.trayOpen && key.indexOf('city:') !== 0) renderTray();
-      if (S.themeMode === 'auto') applyTheme();
     }, function (e) { clearTimeout(guard); throw e; });
 }
 
@@ -1173,7 +1171,6 @@ function fetchWeather(force, fresh) {
       /* The location readout is built from WX_LABEL. MANUAL has no readout,
          only the city field, which a rebuild would recreate mid-edit. */
       if (S.trayOpen && mode !== 'manual') renderTray();
-      if (S.themeMode === 'auto') applyTheme();
       return;
     }
   } catch (e) {}
@@ -1624,10 +1621,10 @@ function psBytes(obj) {
   return t;
 }
 
-function psFlash(m, hold) {
+function psFlash(m) {
   _psMsg = m;
   if (S.trayOpen) renderTray();
-  if (hold !== false) setTimeout(function () {
+  setTimeout(function () {
     if (_psMsg === m) { _psMsg = ''; if (S.trayOpen) renderTray(); }
   }, 2200);
 }
@@ -2471,7 +2468,7 @@ function colorControl(kind) {
   });
 
   var input = h('input', {
-    c: 'hex' + (S.theme[slot] === 3 ? ' on' : ''),
+    c: 'hex',
     a: { 'data-k': 'hex-' + kind, maxlength: '6', spellcheck: 'false',
          'aria-label': (isAccent ? 'Accent' : 'Ground') + ' hex value' },
     on: { input: function (e) {
