@@ -694,12 +694,22 @@ function gistEndpoint(url) {
   return { api: false, url: u };
 }
 
-var _pullMsg = 'PULL';
+var _pullMsg = 'PULL', _pullSeq = 0;
 
 function pullQuotes() {
-  var ep = gistEndpoint(S.gistUrl);
+  var from = S.gistUrl, ep = gistEndpoint(from);
   if (!ep) return;
+  var seq = ++_pullSeq;
   _pullMsg = '···'; renderTray();
+  /* The source can change before the answer lands. Then nothing on screen
+     belongs to this pull, and the button goes back to PULL unless a newer
+     pull holds it. */
+  var left = function () {
+    if (seq !== _pullSeq) return true;
+    if (S.quoteSource === 'url' && S.gistUrl === from) return false;
+    _pullMsg = 'PULL'; renderTray();
+    return true;
+  };
   fetch(ep.url, { cache: 'no-store' })
     .then(function (r) { if (!r.ok) throw 0; return ep.api ? r.json() : r.text(); })
     .then(function (body) {
@@ -710,13 +720,18 @@ function pullQuotes() {
       } else { text = String(body); }
       var list = parseQuotes(text);
       if (!list.length) throw 0;
-      try { localStorage.setItem(Q_KEY, JSON.stringify({ url: S.gistUrl, list: list })); } catch (e) {}
+      /* one list is cached: the one for the address now in the field stays */
+      if (S.gistUrl === from || !cachedRemoteQuotes()) {
+        try { localStorage.setItem(Q_KEY, JSON.stringify({ url: from, list: list })); } catch (e) {}
+      }
+      if (left()) return;
       QUOTES = list;
       _pullMsg = 'PULLED';
       set({ quoteIdx: 0 });
       setTimeout(function () { _pullMsg = 'PULL'; renderTray(); }, 1400);
     })
     .catch(function () {
+      if (left()) return;
       applyQuotes();
       _pullMsg = 'FAILED';
       render();

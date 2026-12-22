@@ -15,6 +15,7 @@ const APP = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8')
   .replace(/\}\)\(\);\s*$/, 'window.peek = function (name) { return eval(name); };\n})();');
 
 const LS = 'jp-startpage-v1';
+const QUOTES = 'jp-startpage-quotes-v1';
 
 const copy = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
@@ -310,6 +311,62 @@ test('a refused image reads STORAGE FULL', async () => {
   const tab = await new Browser({ refusePut: () => true }).open();
   await tab.addImages('big.gif');
   assert.equal(tab.read('img-meta'), 'STORAGE FULL');
+});
+
+/* ------------------------------------------------------------------ *
+ * quotes
+ * ------------------------------------------------------------------ */
+/* a tab with the URL source open; answer.now(body) answers the latest PULL */
+async function quotesByUrl() {
+  const answer = {};
+  const b = new Browser({ fetch: (url, opt) => new Promise((ok, fail) => {
+    if (!url.startsWith('https://example.com/')) return;
+    answer.now = async (body) => { ok(new Response(body)); await settle(); };
+    if (opt.signal) opt.signal.addEventListener('abort', () => fail(opt.signal.reason));
+  }) });
+  const tab = await b.open();
+  tab.press('Config');
+  tab.press('URL');
+  return { b, tab, answer };
+}
+
+test('a quote PULL that lands late belongs to the address it started with', async () => {
+  const { b, tab, answer } = await quotesByUrl();
+  const builtIn = tab.read('quote-t');
+  tab.type('gist', 'https://example.com/one.txt');
+  tab.press('PULL');
+  tab.type('gist', 'https://example.com/two.txt');
+  await answer.now('One, from one.txt');
+  assert.deepEqual(b.json(QUOTES), { url: 'https://example.com/one.txt', list: [{ author: 'One', text: 'from one.txt' }] });
+  assert.equal(tab.read('quote-t'), builtIn);
+
+  tab.press('PULL');
+  await answer.now('Two, from two.txt');
+  assert.equal(tab.read('quote-t'), 'from two.txt');
+  await b.wait(1500);   /* the button reads PULL again */
+
+  /* a late answer leaves alone the list of the address on show, a newer PULL, and the custom quotes */
+  tab.type('gist', 'https://example.com/one.txt');
+  tab.press('PULL');
+  const late = answer.now;
+  tab.type('gist', 'https://example.com/two.txt');
+  tab.press('···');
+  await late('One, from one.txt');
+  assert.equal(b.json(QUOTES).url, 'https://example.com/two.txt');
+  assert.ok(tab.shows('···'));
+  tab.press('CUSTOM');
+  tab.type('qcustom', 'Three, mine');
+  await answer.now('Two, again');
+  assert.equal(tab.read('quote-t'), 'mine');
+  tab.press('URL');
+  assert.equal(tab.read('quote-t'), 'again');
+
+  /* an empty address starts nothing, so the PULL on its way still frees the button */
+  tab.press('PULL');
+  tab.type('gist', '');
+  tab.press('···');
+  await answer.now('Two, once more');
+  assert.ok(!tab.shows('···'));
 });
 
 /* ------------------------------------------------------------------ *
