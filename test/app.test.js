@@ -675,6 +675,19 @@ test('an open tray shows and edits the colors of the mode that the system turns 
   assert.deepEqual(shown(), ['d4cdb8 Accent #c1503c', '12100d Ground #000000']);
 });
 
+test('the text size depends only on the greetings in use', async () => {
+  const tab = await new Browser().open(), S = tab.peek('S');
+  const size = (greetMode, greeting, night) => {
+    const text = (n) => 'x'.repeat(n);
+    Object.assign(S, { greetMode, greeting: text(greeting), greets: { morning: text(2), afternoon: text(2), evening: text(2), night: text(night) } });
+    return tab.peek('computeSizing')().sc;
+  };
+  assert.equal(size('static', 2, 40), size('static', 2, 2));
+  assert.ok(size('static', 40, 2) < size('static', 2, 2));
+  assert.equal(size('time', 40, 2), size('time', 2, 2));
+  assert.ok(size('time', 2, 40) < size('time', 2, 2));
+});
+
 /* ------------------------------------------------------------------ *
  * keyboard
  * ------------------------------------------------------------------ */

@@ -459,8 +459,9 @@ function effGreeting() {
 function computeSizing() {
   var B = { greet: 17, greetLs: 5, date: 13, wk: 9, time: 19, cat: 14, catLs: 2, link: 14 };
   var need = function (sc) {
-    var texts = [S.greeting];
-    ['morning', 'afternoon', 'evening', 'night'].forEach(function (k) { texts.push(S.greets[k]); });
+    var texts = S.greetMode === 'time'
+      ? ['morning', 'afternoon', 'evening', 'night'].map(function (k) { return S.greets[k]; })
+      : [S.greeting];
     var gN = Math.max.apply(null, texts.map(function (t) { return (t || '').length; })) || 1;
     var g = gN * (B.greet * sc + B.greetLs * sc) + 46;
     var timeN = S.clock24 ? 5 : 8;
