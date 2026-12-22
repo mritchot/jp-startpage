@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**JP-Startpage** · last updated 20 December 2026
+**JP-Startpage** · last updated 22 December 2026
 
 JP-Startpage has no server, no accounts, and no analytics. The developer
 receives nothing.
@@ -11,6 +11,12 @@ Your browser's local storage holds your settings on your own machine: panels,
 links, hotkeys, colors, greeting, weather city, search engines and quotes.
 Images are stored in the browser's IndexedDB, also on your own
 machine.
+
+Websites cannot read what the extension stores. A copy of the page that runs
+outside the extension does not have this protection. In Chrome and other
+Chromium browsers, any HTML file opened from disk can read and change the
+settings and images of a copy opened from disk. A hosted copy shares them with
+every page on the same origin.
 
 If you turn on **profile sync**, settings are also written to your
 browser's own extension storage, which Chrome and Firefox sync between
@@ -57,9 +63,11 @@ or `.arpa`.
 fetches that file from wherever you pointed it.
 
 **Gist sync.** Only if you use it. Your settings are written to a secret GitHub
-Gist under a personal access token that you create and paste in. The token is
-stored solely in your browser, and is deliberately excluded from both the
-config export and every synced payload.
+Gist under a personal access token that you create and paste in. The extension
+stores the token solely in your browser, and it is deliberately excluded from
+both the config export and every synced payload. A copy of the page that runs
+outside the extension never stores the token and forgets it when the page
+closes. Use the extension for gist sync.
 
 Requests to Open-Meteo, FreeIPAPI and GitHub carry an `Origin` header that
 names the extension: Chrome sends the extension's ID, and Firefox sends an ID

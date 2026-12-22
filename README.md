@@ -4,7 +4,7 @@ A browser startpage designed as a pseudo-Japanese terminal interface.
 
 It has full keyboard input. Press a category key to open its panel, press a link key to follow it, press `/` to search.
 
-Last Update: 2026.12.20
+Last Update: 2026.12.22
 
 [LIVE PREVIEW](https://mritchot.github.io/jp-startpage/)
 
@@ -250,7 +250,9 @@ The request did not complete, usually the network.
 
 **The token never leaves the browser you typed it into.** It is excluded from both synced payloads and from the `10 CONFIG` export. Treat the ID as semi-private and type it into each browser by hand. Images do not sync on either path.
 
-The token is stored in plain localStorage, which anyone with access to that browser profile can read. localStorage is also shared across an origin: every site under the same `username.github.io` shares one store. Any other GitHub Pages site on that account could therefore read a token pasted into a Pages-hosted copy. Keep gist sync to the extension or a locally opened copy.
+Use the extension for gist sync. It stores the token in plain localStorage, which anyone with access to that browser profile can read. A hosted copy or a copy opened from disk never stores the token, so you paste it again each time you open the page.
+
+Such a copy also shares its storage with other pages. In Chrome and other Chromium browsers, any HTML file opened from disk can read the settings and images of a copy opened from disk, and can change its links and search engine. Every site under the same `username.github.io` can do the same to a Pages-hosted copy.
 
 ## PRIVACY
 
