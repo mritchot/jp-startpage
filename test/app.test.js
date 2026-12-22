@@ -674,6 +674,21 @@ test('Escape closes the tray from inside a field, but not during a composition',
   }
 });
 
+test('a paste goes to the field with the focus, not to an unfinished search line', async () => {
+  const tab = await new Browser().open(), S = tab.peek('S');
+  let taken;
+  const paste = () => { taken = false; tab.active.fire('paste', { clipboardData: { getData: () => 'made-up' }, preventDefault() { taken = true; } }); };
+  tab.press('Config');
+  tab.press('GIST');
+  tab.key('/');
+  tab.field('gtoken').focus();
+  paste();
+  assert.deepEqual([S.line, taken], ['/', false]);
+  tab.blur();
+  paste();
+  assert.deepEqual([S.line, taken], ['/made-up', true]);
+});
+
 /* ------------------------------------------------------------------ *
  * rotation
  * ------------------------------------------------------------------ */

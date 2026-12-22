@@ -1956,7 +1956,7 @@ function handleKey(e) {
 }
 
 function handlePaste(e) {
-  if (!typing()) return;
+  if (!typing() || isField(e.target)) return;
   var cd = e.clipboardData || window.clipboardData;
   var t = cd ? (cd.getData('text') || '') : '';
   if (!t) return;
