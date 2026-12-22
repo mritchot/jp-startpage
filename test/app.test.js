@@ -183,7 +183,7 @@ class Browser {
 
 class Tab {
   constructor(browser) {
-    Object.assign(this, { browser, on: {}, focused: null, reloads: 0, asked: [] });
+    Object.assign(this, { browser, on: {}, focused: null, writes: 0, reloads: 0, asked: [] });
     this.head = new Node(this, 'head');
     this.body = new Node(this, 'body');
     this.root = this.body.appendChild(new Node(this, 'div'));
@@ -216,8 +216,9 @@ class Tab {
     const listen = (type, fn) => { (tab.on[type] = tab.on[type] || []).push(fn); };
     const timer = (fn, ms, every) => { const t = { tab, fn, at: b.now + (ms || 0), every }; b.timers.push(t); return t; };
     const cancel = (t) => { b.timers = b.timers.filter((x) => x !== t); };
+    /* a sleeping tab misses the storage events */
     const tell = (key, newValue) => b.tabs.forEach((t) => {
-      if (t !== tab) queueMicrotask(() => t.emit('storage', { type: 'storage', key, newValue }));
+      if (t !== tab && !t.asleep) queueMicrotask(() => t.emit('storage', { type: 'storage', key, newValue }));
     });
     const window = {
       console, JSON, Promise, URL, TextEncoder, TextDecoder, AbortController, Blob, atob,
@@ -231,9 +232,9 @@ class Tab {
       location: { protocol: b.protocol, reload() { tab.reloads++; } },
       fetch: (url, opt) => b.fetch(url, opt || {}),
       confirm: (text) => { tab.asked.push(text); return b.confirm(text); },
-      localStorage: {
+      localStorage: b.localStorage || {
         getItem: (k) => (b.store.has(k) ? b.store.get(k) : null),
-        setItem: (k, v) => { if (b.store.get(k) !== v) { b.store.set(k, v); tell(k, v); } },
+        setItem: (k, v) => { tab.writes++; if (b.store.get(k) !== v) { b.store.set(k, v); tell(k, v); } },
         removeItem: (k) => { if (b.store.delete(k)) tell(k, null); }
       },
       indexedDB: idb(b),
@@ -261,6 +262,213 @@ const weather = (temps) => (url) => new Promise((answer) => {
     current: { temperature_2m: temps[names[lat]], weather_code: 71 },
     daily: { temperature_2m_max: [temps[names[lat]] + 2], temperature_2m_min: [temps[names[lat]] - 2] }
   }));
+});
+
+/* ------------------------------------------------------------------ *
+ * two tabs
+ * ------------------------------------------------------------------ */
+const names = (list) => list.map((x) => x.name || x.label).join(' ');
+
+/* Each case runs twice, because a sleeping tab misses the storage events. */
+for (const asleep of [false, true]) {
+  const older = asleep ? 'an older tab that slept' : 'an older tab';
+
+  test(older + ' saves without losing what a newer tab has saved', async () => {
+    const b = new Browser({ protocol: 'chrome-extension:' }), a = await b.open();
+    a.press('Config');
+    a.press('GIST');
+    a.type('gtoken', 'made-up');
+    a.blur();
+    a.asleep = asleep;
+
+    let c = await b.open();
+    c.press('Config');
+    c.press('Add panel');
+    c.type('catname', 'mine');
+    c.press('GIST');
+    c.type('gtoken', '');
+    b.close(c);
+    a.press('Next quote');
+    assert.match(names(b.json(LS).cats), / mine$/);
+    assert.equal(b.json(LS).gistToken, '');
+    assert.deepEqual(copy(a.peek('record')()), b.json(LS));
+
+    c = await b.open();
+    c.press('Config');
+    c.press('Delete panel');
+    b.close(c);
+    b.now += 86400000;   /* no click here: the DAY tick saves by itself */
+    await b.wait(2000);
+    assert.doesNotMatch(names(b.json(LS).cats), /workspace/);
+    assert.deepEqual(copy(a.peek('record')()), b.json(LS));
+  });
+
+  test(older + ' starts over after RESET DEFAULTS in another, and writes nothing back', async () => {
+    const b = new Browser({ protocol: 'chrome-extension:' }), a = await b.open();
+    a.press('Config');
+    a.press('GIST');
+    a.type('gtoken', 'made-up');
+    a.asleep = asleep;
+    const c = await b.open();
+    c.press('Config');
+    c.press('RESET DEFAULTS');
+    await settle();
+    a.press('Next quote');
+    b.now += 86400000;
+    await b.wait(2000);
+    assert.deepEqual([...b.store.keys()], []);
+    assert.deepEqual([a.reloads, c.reloads], [1, 1]);
+  });
+}
+
+test('two tabs that change the same panel keep both changes', async () => {
+  const b = new Browser(), a = await b.open(), c = await b.open();
+  a.asleep = c.asleep = true;
+  [a, c].forEach((tab) => tab.press('Config'));
+  a.type('catname', 'work');
+  c.type('nl', 'chat');
+  c.press('ADD');
+  a.press('Remove gmail');
+  a.type('city', 'OSLO');
+  c.press('24H');
+  const now = b.json(LS);
+  assert.equal(now.cats[0].name, 'work');
+  assert.equal(names(now.cats[0].links), 'calendar drive notion linear chat');
+  assert.deepEqual([now.city, now.clock24], ['OSLO', false]);
+  a.blur();
+  a.emit('visibilitychange');
+  assert.deepEqual(copy(a.peek('record')()), now);
+
+  a.asleep = c.asleep = false;   /* the panel in a's tray goes, so the next edit lands on the one now shown */
+  c.press('Delete panel');
+  await settle();
+  a.type('catname', 'boards');
+  assert.match(names(b.json(LS).cats), /^boards social/);
+
+  await a.importFile({ cats: [{ id: 'x', name: 'x' }, { id: 'y', name: 'y' }] });   /* the last panel stays */
+  a.asleep = c.asleep = true;
+  a.press('Delete panel');
+  c.field('catsel').value = 'y';
+  c.field('catsel').fire('change');
+  c.press('Delete panel');
+  a.emit('visibilitychange');
+  assert.equal(b.json(LS).cats.length, 1);
+  assert.deepEqual(copy(a.peek('S').cats), b.json(LS).cats);
+});
+
+test('PUSH, EXPORT, and the question before a setup go by what another tab has just saved', async () => {
+  const sent = [], setup = { linkIcons: true, city: 'TOKYO' };
+  let file;
+  const b = new Browser({ fetch: async (url, opt) => {
+    if (!url.startsWith('https://api.github.com/')) return new Promise(() => {});
+    if (opt.body) sent.push(JSON.parse(JSON.parse(opt.body).files['jp-startpage.json'].content));
+    return Response.json({ id: 'abc123', files: { 'jp-startpage.json': { content: JSON.stringify(setup) } } });
+  } });
+  const a = await b.open(), c = await b.open();
+  a.peek('window').URL = class extends URL { static createObjectURL(blob) { file = blob; return ''; } };
+  [a, c].forEach((tab) => tab.press('Config'));
+  a.press('GIST');
+  a.type('gtoken', 'made-up');
+  const meanwhile = async (change) => { a.field('gid').focus(); change(); await settle(); };   /* a waits for its field */
+
+  await meanwhile(() => c.type('greeting', 'one'));
+  a.press('PUSH');
+  await settle();
+  assert.equal(sent[0].greeting, 'one');
+  await meanwhile(() => c.type('greeting', 'two'));
+  a.press('EXPORT');
+  assert.equal(JSON.parse(await file.text()).greeting, 'two');
+
+  for (const load of [() => a.press('PULL'), () => a.importFile(setup)]) {
+    c.press('FAVICONS OFF');
+    a.blur();
+    await b.wait(2000);
+    await meanwhile(() => c.press('FAVICONS ON'));
+    b.confirm = () => { c.type('city', 'OSLO'); return false; };   /* the other tab saves again while the question is open */
+    await load();
+    await settle();
+    assert.match(a.asked.pop(), /changes:\n\n- Favicons to ON,/);
+    assert.deepEqual([b.json(LS).linkIcons, b.json(LS).city], [false, 'TOKYO']);
+  }
+});
+
+test('a tab shows another one\'s change at once, or as soon as it is not busy, and writes nothing', async () => {
+  const b = new Browser(), a = await b.open(), c = await b.open();
+  [a, c].forEach((tab) => tab.press('Config'));
+  const writes = a.writes;
+  c.press('°C');
+  await settle();
+  assert.equal(a.read('wx-temp'), '79°');
+
+  for (const [start, stop] of [
+    [() => a.field('greeting').focus(), () => a.blur()],
+    [() => a.field('catsel').focus(), () => a.blur()],
+    [() => a.peek('_dragC = 0'), () => a.peek('_dragC = null')],
+    [() => a.peek('_dragL = 0'), () => a.peek('_dragL = null')]
+  ]) {
+    const was = a.read('wx-temp'), field = a.field('greeting');
+    start();
+    c.press('°' + b.json(LS).unit);
+    await b.wait(5000);
+    assert.equal(a.read('wx-temp'), was);
+    assert.equal(a.field('greeting'), field);
+    stop();
+    await b.wait(2000);
+    assert.notEqual(a.read('wx-temp'), was);
+  }
+  assert.equal(a.writes, writes);
+});
+
+test('an HOUR rotation turns once with two tabs open', async () => {
+  for (const turns of [['imgSched'], ['quoteSched'], ['imgSched', 'quoteSched']]) {
+    const b = new Browser(), a = await b.open();
+    await a.addImages('one.png', 'two.png', 'three.png', 'four.png');
+    await a.importFile({ imgSched: 'off', quoteSched: 'off', ...Object.fromEntries(turns.map((k) => [k, 'hour'])) });
+    b.now += 300;   /* the two clocks do not tick together */
+    const c = await b.open();
+    for (const asleep of [false, true]) {
+      a.asleep = c.asleep = asleep;
+      a.press('Next quote');
+      a.press('Config');
+      a.press('Image 1');
+      a.press('Config');
+      const was = b.json(LS);
+      b.now += 3600000;
+      await b.wait(3000);
+      const now = b.json(LS), turned = (k) => (turns.includes(k) ? 1 : 0);
+      assert.deepEqual([now.imgIdx, now.quoteIdx], [turned('imgSched'), (was.quoteIdx + turned('quoteSched')) % 4]);
+    }
+  }
+});
+
+test('a tab runs without working storage', async () => {
+  const fail = () => { throw new Error('blocked'); }, nothing = () => null;
+  for (const [getItem, setItem] of [[fail, fail], [nothing, fail], [nothing, nothing]]) {
+    const b = new Browser({ localStorage: { getItem, setItem, removeItem: setItem } }), tab = await b.open();
+    tab.press('Config');
+    tab.press('Add panel');
+    tab.press('Next quote');
+    b.now += 86400000;
+    await b.wait(2000);
+    assert.deepEqual([tab.peek('S').cats.length, tab.reloads], [8, 0]);
+  }
+});
+
+test('a stored record is checked before use', async () => {
+  const b = new Browser(), tab = await b.open(), good = b.json(LS);
+  const some = { greets: null, bands: 5, boxH: '9', unit: 'K', cats: [{}, { id: 'q' }, { id: 'q', links: 5 }] };
+  for (const bad of [some, { ...some, theme: 'x' }, [], 5, null]) {
+    b.store.set(LS, JSON.stringify(bad));
+    tab.emit('visibilitychange');
+    for (const open of [() => tab, () => b.open()]) {
+      const t = await open(), now = copy(t.peek('S'));
+      assert.deepEqual([now.greets, now.bands, now.theme, now.boxH, now.unit],
+        [good.greets, good.bands, good.theme, good.boxH, good.unit]);
+      if (bad && bad.cats) assert.equal(new Set(now.cats.map((c) => c.id)).size, 3);
+      assert.ok(now.cats.length);
+      if (t !== tab) b.close(t);
+    }
+  }
 });
 
 /* ------------------------------------------------------------------ *
@@ -422,6 +630,19 @@ test('a city shows its own forecast or dashes', async () => {
   assert.equal(line(tab), 'PARIS · 天気 | —° | — — | H —° / L —°');
   await pick('OSLO');
   assert.equal(line(tab), 'OSLO · 天気 | 3° | SNOW 雪 | H 5° / L 1°');
+});
+
+test('a city picked in one tab gets its forecast in the other, which does not ask again', async () => {
+  const asked = [], answer = weather({ TOKYO: 7, OSLO: 3 });
+  const b = new Browser({ fetch: (url) => { asked.push(url); return answer(url); } });
+  const a = await b.open(), c = await b.open(), before = asked.length;
+  c.press('Config');
+  c.type('city', 'OSLO');
+  await settle();
+  assert.deepEqual([a.read('wx-city'), a.read('wx-temp')], ['OSLO · 天気', '—°']);
+  await b.wait(5000);
+  assert.equal(a.read('wx-temp'), '3°');
+  assert.equal(asked.length, before + 2);   /* the place and its forecast */
 });
 
 test('offline, the built-in values stand in for the city the page opens with', async () => {

@@ -185,23 +185,157 @@ var D = {};
 /* ------------------------------------------------------------------ *
  * persistence
  * ------------------------------------------------------------------ */
-function persist() {
+/* The settings that localStorage keeps, as this tab holds them */
+function record() {
+  return {
+    greeting: S.greeting, city: S.city, geoMode: S.geoMode, unit: S.unit, clock24: S.clock24,
+    gistUrl: S.gistUrl, quoteSource: S.quoteSource, quoteCustom: S.quoteCustom,
+    theme: S.theme, cats: S.cats, quoteIdx: S.quoteIdx,
+    textScale: S.textScale, fitMode: S.fitMode, boxH: S.boxH,
+    align: S.align, imgIdx: S.imgIdx, imgSched: S.imgSched, imgAt: S.imgAt, quoteSched: S.quoteSched, quoteAt: S.quoteAt,
+    engine: S.engine, engineCustom: S.engineCustom, searchEnabled: S.searchEnabled, linkIcons: S.linkIcons,
+    greetMode: S.greetMode, greets: S.greets, bands: S.bands, themeMode: S.themeMode,
+    tabTitle: S.tabTitle,
+    gistToken: S.gistToken, gistId: S.gistId, syncAt: S.syncAt,
+    syncTab: S.syncTab, profileSync: S.profileSync, profileAt: S.profileAt
+  };
+}
+
+/* Every open tab holds its own copy of the settings, and all tabs share one
+   stored record. _seen is its text as this tab last read or wrote it. What
+   differs from it here was changed in this tab, and what differs from it in
+   storage was changed in another. After a save that merged in another tab's
+   change, _seen holds only this tab's side, so that change still counts as new
+   until catchUp() takes it over. */
+var _seen = null, _had = false, _leaving = false;
+
+/* True once this tab is on its way out. A record that was there and is gone
+   means that another tab ran RESET DEFAULTS or that the browser cleared the
+   site's data. Writing this tab's copy back would undo that, so the tab starts
+   over. Storage that never held a record is no reason to. */
+function wiped() {
   try {
-    localStorage.setItem(LS_KEY, JSON.stringify({
-      greeting: S.greeting, city: S.city, geoMode: S.geoMode, unit: S.unit, clock24: S.clock24,
-      gistUrl: S.gistUrl, quoteSource: S.quoteSource, quoteCustom: S.quoteCustom,
-      theme: S.theme, cats: S.cats, quoteIdx: S.quoteIdx,
-      textScale: S.textScale, fitMode: S.fitMode, boxH: S.boxH,
-      align: S.align, imgIdx: S.imgIdx, imgSched: S.imgSched, imgAt: S.imgAt, quoteSched: S.quoteSched, quoteAt: S.quoteAt,
-      engine: S.engine, engineCustom: S.engineCustom, searchEnabled: S.searchEnabled, linkIcons: S.linkIcons,
-      greetMode: S.greetMode, greets: S.greets, bands: S.bands, themeMode: S.themeMode,
-      tabTitle: S.tabTitle,
-      gistToken: S.gistToken, gistId: S.gistId, syncAt: S.syncAt,
-      syncTab: S.syncTab, profileSync: S.profileSync, profileAt: S.profileAt
-    }));
+    if (_had && !_leaving && localStorage.getItem(LS_KEY) === null) { _leaving = true; location.reload(); }
   } catch (e) {}
+  return _leaving;
+}
+
+function persist() {
+  if (wiped()) return;
+  var mine = JSON.stringify(record()), text = mine;
+  try {
+    var now = localStorage.getItem(LS_KEY);
+    if (now !== null && now !== _seen) text = JSON.stringify(withStored(now));
+    localStorage.setItem(LS_KEY, text);
+    _seen = mine;
+    _had = localStorage.getItem(LS_KEY) !== null;
+  } catch (e) {}
+  if (text !== mine) catchUp();
   psQueue();
 }
+
+/* The text of a stored record as checked settings, because another version or,
+   on a shared origin, another page may have written it. What it lacks or holds
+   in an unusable form comes from this tab. */
+function parseRecord(text) {
+  var mine = record();
+  try {
+    var o = JSON.parse(text) || {};
+    if (!o.themeMode) o.themeMode = o.autoTheme ? 'auto' : ((o.theme && o.theme.invert) ? 'light' : 'auto');
+    if (o.theme && typeof o.theme === 'object') {
+      if (o.theme.grid === undefined) o.theme.grid = o.theme.crt !== false;
+      if (o.theme.ac === undefined && o.theme.a > 2) o.theme.a = 0;
+      if (o.theme.gc === undefined && o.theme.b > 2) o.theme.b = 0;
+    }
+    return tidy(o, mine);
+  } catch (e) { return tidy({}, mine); }
+}
+
+function alike(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+
+/* Three-way merge. A value that one side changed since base wins over the
+   other side's old one. Where both changed it, lists merge item by item and
+   objects key by key, and anything else stays as it is here. */
+function merge(base, mine, theirs) {
+  if (alike(mine, base)) return theirs;
+  if (alike(theirs, base) || alike(theirs, mine)) return mine;
+  var all = [base, mine, theirs];
+  if (all.every(Array.isArray)) return mergeList(base, mine, theirs);
+  if (!all.every(function (o) { return o && typeof o === 'object' && !Array.isArray(o); })) return mine;
+  var out = {};
+  Object.keys(Object.assign({}, mine, theirs)).forEach(function (k) {
+    var v = merge(base[k], mine[k], theirs[k]);
+    if (v !== undefined) out[k] = v;
+  });
+  return out;
+}
+
+/* A panel is known by its id, a link by what it holds. An item that either side
+   removed is out, and one that either side added is in. The order is the one
+   here, unless only the other side moved something. */
+function mergeList(base, mine, theirs) {
+  var keys = function (l) { return l.map(function (x) { return x.id || linkKey(x); }); };
+  var b = keys(base), m = keys(mine), t = keys(theirs);
+  var kept = function (k) { return b.indexOf(k) >= 0 && m.indexOf(k) >= 0 && t.indexOf(k) >= 0; };
+  var was = b.filter(kept), here = alike(m.filter(kept), was) && !alike(t.filter(kept), was) ? t : m;
+  return here.concat((here === m ? t : m).filter(function (k) { return here.indexOf(k) < 0; }))
+    .filter(function (k) { return kept(k) || b.indexOf(k) < 0; })
+    .map(function (k) { return merge(base[b.indexOf(k)], mine[m.indexOf(k)], theirs[t.indexOf(k)]); });
+}
+
+/* This tab's settings, with every one that another tab has changed since _seen
+   taken from the stored text. */
+function withStored(text) {
+  var out = record(), base = parseRecord(_seen), mine = tidy(out, out), theirs = parseRecord(text);
+  Object.keys(out).forEach(function (k) {
+    var v = merge(base[k], mine[k], theirs[k]);
+    if (!alike(v, mine[k])) out[k] = v;   /* otherwise it stays as typed */
+  });
+  if (!out.cats.length) out.cats = theirs.cats;
+  return out;
+}
+
+/* A redraw takes the cursor out of a field, closes an open list, and ends a
+   live drag. */
+function busy() {
+  var a = document.activeElement;
+  return /^(INPUT|TEXTAREA|SELECT)$/.test((a && a.tagName) || '') || _dragC != null || _dragL != null;
+}
+
+/* Takes over what another tab has stored, now or as soon as this tab is not
+   busy. It never writes, so two tabs cannot answer each other. Returns true
+   when nothing is left to take over. */
+var _catchUp;
+function catchUp(force) {
+  clearTimeout(_catchUp);
+  if (wiped()) return false;
+  var text = null;
+  try { text = localStorage.getItem(LS_KEY); } catch (e) {}
+  if (text === null || text === _seen) return true;
+  _had = true;
+  if (!force && busy()) {
+    _catchUp = setTimeout(function () { catchUp(); }, 1500);
+    return false;
+  }
+  takeSettings(withStored(text));
+  _seen = text;
+  applyQuotes();
+  applyTheme();
+  render();
+  return true;
+}
+
+function takeSettings(next) {
+  var place = wxKey(), cats = S.cats;
+  if (next.geoMode !== S.geoMode) WX_LABEL = '';
+  Object.assign(S, next);
+  if (S.cats !== cats) settleCats();
+  if (wxKey() === place) return;
+  /* By then the other tab has cached the forecast it fetched for the change. */
+  clearTimeout(_wxDebounce);
+  _wxDebounce = setTimeout(function () { fetchWeather(); }, 3000);
+}
+
 function exportable() {
   return {
     greeting: S.greeting, greetMode: S.greetMode, greets: S.greets, bands: S.bands,
@@ -613,9 +747,11 @@ function bucketOf(sched, now) {
 function imgDue(now) { return bucketOf(S.imgSched, S.imgAt || 0) !== bucketOf(S.imgSched, now); }
 function quoteDue(now) { return bucketOf(S.quoteSched, S.quoteAt || 0) !== bucketOf(S.quoteSched, now); }
 
+/* Another tab may have turned the image or the quote already, so a tick that
+   finds one due looks at the stored settings first. */
 function tickQuoteRotation() {
   var now = Date.now();
-  if (!quoteDue(now)) return;
+  if (!quoteDue(now) || !catchUp() || !quoteDue(now)) return;
   S.quoteAt = now;
   if (QUOTES.length > 1) {
     S.quoteIdx = (S.quoteIdx + 1) % QUOTES.length;
@@ -626,7 +762,7 @@ function tickQuoteRotation() {
 
 function tickRotation() {
   var now = Date.now();
-  if (!imgDue(now)) return;
+  if (!imgDue(now) || !catchUp() || !imgDue(now)) return;
   S.imgAt = now;
   if (S.imgs.length > 1) {
     S.imgIdx = (S.imgIdx + 1) % S.imgs.length;
@@ -1083,6 +1219,7 @@ function cfgFlash(m) {
 
 function cfgExport() {
   try {
+    catchUp(true);   /* the file holds what is stored now, not what this tab last saw */
     var d = new Date(), p = function (n) { return String(n).padStart(2, '0'); };
     var name = 'jp-startpage-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '.json';
     var blob = new Blob([JSON.stringify(exportable(), null, 2)], { type: 'application/json' });
@@ -1197,6 +1334,18 @@ var ENUMS = {
   quoteSource: ids(QSOURCES), imgSched: ids(SCHED), quoteSched: ids(SCHED)
 };
 
+/* The settings named in cur, in checked form: taken from o where o has a usable
+   value, and from cur where it has none. */
+function tidy(o, cur) {
+  var base = defaults(), out = {};
+  Object.keys(cur).forEach(function (k) {
+    var v = k === 'cats' ? sanitizeCats(o.cats) || sanitizeCats(cur.cats) : shaped(base[k], o[k], cur[k]);
+    out[k] = ENUMS[k] && ENUMS[k].indexOf(v) < 0 ? cur[k] : v;
+  });
+  out.theme = sanitizeTheme(out.theme);
+  return out;
+}
+
 /* What a payload would set, without touching S. A value of the wrong type is
    left out. engine is checked last, against the engines on offer once the
    payload's own template is in. */
@@ -1255,11 +1404,20 @@ function importAsks(next) {
   return out;
 }
 
+/* After the panels came from elsewhere: the panel in the tray and the open one
+   must exist, and the open link row may hold another link now. */
+function settleCats() {
+  if (!S.cats.some(function (c) { return c.id === S.editCatId; })) S.editCatId = S.cats[0].id;
+  if (S.openId && !S.cats.some(function (c) { return c.id === S.openId; })) S.openId = null;
+  S.editLinkIdx = null;
+}
+
 /* Imports and pulled payloads merge through this whitelist: only the keys
    exportable() emits are accepted, so a crafted config can never set the
    token, the gist id, or transient state. Cats are rebuilt field by field.
    hold lists settings that keep their current value. */
 function applyConfig(o, hold) {
+  catchUp(true);   /* a setup replaces what is stored now, not what this tab last saw */
   var next = configPlan(o);
   (hold || []).forEach(function (k) { delete next[k]; });
   /* the place on show belongs to the mode that found it */
@@ -1268,9 +1426,7 @@ function applyConfig(o, hold) {
   S.theme = sanitizeTheme(S.theme);
   var cats = sanitizeCats(o.cats);
   if (cats) S.cats = cats;
-  if (!S.cats.some(function (c) { return c.id === S.editCatId; })) S.editCatId = S.cats[0].id;
-  if (S.openId && !S.cats.some(function (c) { return c.id === S.openId; })) S.openId = null;
-  S.editLinkIdx = null;
+  settleCats();
   S.imgAt = Date.now();
   S.quoteAt = Date.now();
   applyQuotes();
@@ -1285,6 +1441,7 @@ function applyConfig(o, hold) {
 function loadConfig(text, name, rest) {
   var o = JSON.parse(text);
   if (!o || typeof o !== 'object' || Array.isArray(o)) throw 0;
+  catchUp(true);   /* the question compares the setup with what is stored now */
   var next = configPlan(o);
   if (!Object.keys(next).length && !sanitizeCats(o.cats)) throw 0;
   var asks = importAsks(next);
@@ -1583,6 +1740,7 @@ var _syncPushing = false;
 
 function syncPush() {
   if (_syncPushing) return;
+  catchUp(true);   /* the gist gets what is stored now, not what this tab last saw */
   if (!String(S.gistToken || '').trim()) { syncFlash('NO TOKEN'); return; }
   var id = String(S.gistId || '').trim();
   var body = { description: 'jp-startpage config', files: {} };
@@ -2715,6 +2873,7 @@ function renderTray() {
     h('span', { t: 'ESC TO CLOSE' }),
     h('span', { c: 'reset', t: 'RESET DEFAULTS', btn: 1, on: { click: function () {
       if (!window.confirm('Reset every panel, link and setting to defaults?')) return;
+      _leaving = true;   /* nothing saves again before the reload */
       try { [LS_KEY, IMG_KEY, WX_KEY, Q_KEY].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
       /* Wait for the blob store to clear, but never let a hung open leave
          the confirmed reset unfinished. */
@@ -2743,28 +2902,14 @@ function render() { paint(); renderPanels(); renderTray(); }
 function boot() {
   buildShell();
 
-  var saved = null;
-  try { saved = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); } catch (e) {}
-  if (saved) {
-    if (!saved.themeMode) {
-      saved.themeMode = saved.autoTheme ? 'auto' : ((saved.theme && saved.theme.invert) ? 'light' : 'auto');
-    }
-    delete saved.autoTheme;
-    if (saved.theme && saved.theme.grid === undefined) {
-      saved.theme.grid = saved.theme.crt !== false;
-      delete saved.theme.crt;
-    }
-    if (saved.theme) {
-      if (saved.theme.ac === undefined && saved.theme.a > 2) saved.theme.a = 0;
-      if (saved.theme.gc === undefined && saved.theme.b > 2) saved.theme.b = 0;
-      if (!saved.theme.ac) saved.theme.ac = { d: '#d4cdb8', l: '#33302a' };
-      if (!saved.theme.gc) saved.theme.gc = { d: '#12100d', l: '#c9c6b5' };
-      delete saved.theme.invert;
-    }
-    Object.assign(S, saved);
-    S.theme = sanitizeTheme(S.theme);
-    if (!S.cats.some(function (c) { return c.id === S.editCatId; })) S.editCatId = S.cats[0].id;
+  var text = null;
+  try { text = localStorage.getItem(LS_KEY); } catch (e) {}
+  if (text) {
+    Object.assign(S, parseRecord(text));
+    settleCats();
   }
+  _had = text !== null;
+  _seen = text || JSON.stringify(record());
   applyQuotes();
   /* Nothing else persists at boot when there are no images, so a quote
      advance writes itself: otherwise the stamp stays stale and every load
@@ -2784,6 +2929,11 @@ function boot() {
 
   window.addEventListener('keydown', handleKey);
   window.addEventListener('paste', handlePaste);
+
+  /* A sleeping tab can miss a storage event, so it also looks when it is back. */
+  window.addEventListener('storage', function (e) { if (e.key === null || e.key === LS_KEY) catchUp(); });
+  window.addEventListener('pageshow', function () { catchUp(); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) catchUp(); });
 
   psWatch();
   psReconcile();
