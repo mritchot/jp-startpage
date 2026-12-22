@@ -155,7 +155,8 @@ class Browser {
   constructor(opt) {
     Object.assign(this, {
       store: new Map(), blobs: new Map(), tabs: [], timers: [], now: new Date(2026, 11, 22, 12).getTime(),
-      protocol: 'https:', platform: 'MacIntel', fetch: () => new Promise(() => {}), confirm: () => true, refusePut: () => false
+      protocol: 'https:', platform: 'MacIntel', dark: true,
+      fetch: () => new Promise(() => {}), confirm: () => true, refusePut: () => false
     }, opt);
   }
   json(key) { return JSON.parse(this.store.has(key) ? this.store.get(key) : 'null'); }
@@ -166,6 +167,7 @@ class Browser {
     await settle();
     return tab;
   }
+  system(dark) { this.dark = dark; this.tabs.forEach((t) => t.emit('scheme')); }
   close(tab) {
     this.tabs = this.tabs.filter((t) => t !== tab);
     this.timers = this.timers.filter((t) => t.tab !== tab);
@@ -241,7 +243,8 @@ class Tab {
       setInterval: (fn, ms) => timer(fn, ms, ms), clearInterval: cancel,
       requestAnimationFrame: (fn) => timer(fn, 16), performance: { now: () => b.now },
       FileReader: class { readAsText(file) { file.text().then((text) => { this.result = text; this.onload(); }); } },
-      innerWidth: 1400, innerHeight: 900, matchMedia: () => ({ matches: true, addEventListener() {} }),
+      innerWidth: 1400, innerHeight: 900,
+      matchMedia: () => ({ matches: b.dark, addEventListener: (type, fn) => listen('scheme', fn) }),
       addEventListener: listen, navigator: { platform: b.platform },
       location: { protocol: b.protocol, reload() { tab.reloads++; } },
       fetch: (url, opt) => b.fetch(url, opt || {}),
@@ -654,6 +657,22 @@ test('what takes the place of a control that is gone gets the focus', async () =
   tab.peek('D').panels.querySelector('[href]').focus();
   tab.key('Escape');
   assert.equal(on(), 'forums·boards');
+});
+
+test('an open tray shows and edits the colors of the mode that the system turns to', async () => {
+  const b = new Browser(), tab = await b.open(), S = tab.peek('S');
+  const shown = () => ['accent', 'ground'].map((kind) => tab.field('hex-' + kind).value + ' ' + tab.field(kind + '-1').getAttribute('aria-label'));
+  tab.press('Config');
+  tab.field('hex-accent').focus();
+  b.system(false);
+  assert.deepEqual(shown(), ['33302a Accent #8c3122', 'c9c6b5 Ground #ded9c6']);
+  assert.equal(tab.active, tab.field('hex-accent'));
+  tab.type('hex-accent', '112233');
+  assert.deepEqual(copy(S.theme.ac), { d: '#d4cdb8', l: '#112233' });
+  tab.press('SYSTEM');   /* now DARK */
+  b.system(true);
+  b.system(false);
+  assert.deepEqual(shown(), ['d4cdb8 Accent #c1503c', '12100d Ground #000000']);
 });
 
 /* ------------------------------------------------------------------ *

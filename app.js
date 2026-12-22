@@ -3112,7 +3112,11 @@ function boot() {
 
   try {
     window.matchMedia('(prefers-color-scheme: dark)')
-      .addEventListener('change', function () { if (S.themeMode === 'auto') applyTheme(); });
+      .addEventListener('change', function () {
+        if (S.themeMode !== 'auto') return;
+        applyTheme();
+        if (S.trayOpen) renderTray();   /* it shows the colors of the current mode */
+      });
   } catch (e) {}
 
   var resizeRaf = null;
