@@ -487,14 +487,14 @@ test('a stored record is checked before use', async () => {
   const b = new Browser(), tab = await b.open(), good = b.json(LS);
   await tab.addImages('one.png');
   const some = { greets: null, bands: 5, boxH: '9', unit: 'K', imgIdx: 9, cats: [{}, { id: 'q' }, { id: 'q', links: 5 }] };
-  for (const bad of [some, { ...some, theme: 'x' }, [], 5, null]) {
+  for (const bad of [some, { ...some, theme: 'x' }, { cats: 5 }, [], 5, null]) {
     b.store.set(LS, JSON.stringify(bad));
     tab.emit('visibilitychange');
     for (const open of [() => tab, () => b.open()]) {
       const t = await open(), now = copy(t.peek('S'));
       assert.deepEqual([now.greets, now.bands, now.theme, now.boxH, now.unit],
         [good.greets, good.bands, good.theme, good.boxH, good.unit]);
-      if (bad && bad.cats) assert.equal(new Set(now.cats.map((c) => c.id)).size, 3);
+      if (bad && bad.greets === null) assert.equal(new Set(now.cats.map((c) => c.id)).size, 3);
       assert.ok(now.cats.length && t.peek('curImg')());
       if (t !== tab) b.close(t);
     }
@@ -778,6 +778,36 @@ async function withGist(content, opt) {
   tab.type('gid', 'abc123');
   return tab;
 }
+
+test('the GitHub token is stored only in the extension', async () => {
+  for (const protocol of ['chrome-extension:', 'moz-extension:', 'file:', 'http:', 'https:']) {
+    const sent = [], kept = protocol.endsWith('-extension:');
+    const b = new Browser({ protocol, fetch: async (url, opt) => {
+      if (!url.startsWith('https://api.github.com/')) return new Promise(() => {});
+      sent.push(opt.headers.Authorization);
+      return Response.json({ id: 'abc123' });
+    } });
+    /* an earlier version stored it everywhere; it still serves the page that finds it */
+    b.store.set(LS, JSON.stringify({ gistToken: 'made-up-1', gistId: 'abc123' }));
+    const tab = await b.open(), inStore = () => [...b.store.values()].join().match(/made-up-\d/g);
+    assert.deepEqual(inStore(), kept ? ['made-up-1'] : null, protocol);
+    tab.press('Config');
+    tab.press('GIST');
+    tab.press('PUSH');
+    await settle();
+    tab.type('gtoken', 'made-up-2');
+    tab.press('PUSH');
+    await settle();
+    assert.deepEqual(sent, ['Bearer made-up-1', 'Bearer made-up-2']);
+
+    const next = await b.open();   /* and a change here leaves the token of the first tab alone */
+    next.press('Next quote');
+    await settle();
+    assert.equal(tab.field('gtoken').value, 'made-up-2');
+    assert.equal(next.peek('S').gistToken, kept ? 'made-up-2' : '');
+    assert.deepEqual(inStore(), kept ? ['made-up-2'] : null, protocol);
+  }
+});
 
 test('PULL asks before the same settings as an import', async () => {
   const gist = { city: 'OSLO', engine: 'c', engineCustom: 'https://attacker.example/?q=%s', geoMode: 'approx', linkIcons: true };

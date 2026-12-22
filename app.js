@@ -185,9 +185,14 @@ var D = {};
 /* ------------------------------------------------------------------ *
  * persistence
  * ------------------------------------------------------------------ */
+/* Only the extension has storage that no other page can read. A copy opened from
+   disk or from a server shares its storage with other pages, so there the GitHub
+   token stays in this page's memory and is never stored. */
+var KEEP_TOKEN = /-extension:$/.test(location.protocol);
+
 /* The settings that localStorage keeps, as this tab holds them */
 function record() {
-  return {
+  var o = {
     greeting: S.greeting, city: S.city, geoMode: S.geoMode, unit: S.unit, clock24: S.clock24,
     gistUrl: S.gistUrl, quoteSource: S.quoteSource, quoteCustom: S.quoteCustom,
     theme: S.theme, cats: S.cats, quoteIdx: S.quoteIdx,
@@ -199,6 +204,8 @@ function record() {
     gistToken: S.gistToken, gistId: S.gistId, syncAt: S.syncAt,
     syncTab: S.syncTab, profileSync: S.profileSync, profileAt: S.profileAt
   };
+  if (!KEEP_TOKEN) delete o.gistToken;
+  return o;
 }
 
 /* Every open tab holds its own copy of the settings and of the image list, and
@@ -1745,8 +1752,9 @@ function psStamp() {
  * gist sync
  *
  * A classic GitHub token with the `gist` scope, kept in this browser's
- * localStorage. It is deliberately absent from exportable(), so neither the
- * clipboard export nor the synced payload can ever carry it.
+ * localStorage by the extension and in memory by any other copy (KEEP_TOKEN).
+ * It is deliberately absent from exportable(), so neither the clipboard export
+ * nor the synced payload can ever carry it.
  * ------------------------------------------------------------------ */
 var SYNC_FILE = 'jp-startpage.json';
 var _syncMsg = '';
@@ -2952,6 +2960,11 @@ function boot() {
   }
   _had = text !== null;
   _seen = text || JSON.stringify(record());
+  /* A token that an earlier version stored outside the extension leaves the
+     record here and serves this page until it closes. */
+  var token;
+  try { token = JSON.parse(text).gistToken; } catch (e) {}
+  if (!KEEP_TOKEN && token !== undefined) { S.gistToken = String(token || ''); persist(); }
   applyQuotes();
   /* Nothing else persists at boot when there are no images, so a quote
      advance writes itself: otherwise the stamp stays stale and every load
