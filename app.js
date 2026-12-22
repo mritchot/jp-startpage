@@ -1232,20 +1232,26 @@ function applyConfig(o, hold) {
   fetchWeather(true);
 }
 
+/* Applies a setup that came as text, from a file or a gist, and throws when it
+   holds nothing to use. name and rest are what the question calls the source. */
+function loadConfig(text, name, rest) {
+  var o = JSON.parse(text);
+  if (!o || typeof o !== 'object' || Array.isArray(o)) throw 0;
+  var next = configPlan(o);
+  if (!Object.keys(next).length && !sanitizeCats(o.cats)) throw 0;
+  var asks = importAsks(next);
+  /* Cancel keeps the guarded settings as they are and imports the rest. */
+  applyConfig(o, asks.length && !window.confirm('This ' + name + ' changes:\n\n- ' +
+    asks.join('\n- ') + '\n\nApply these changes? Cancel imports the rest of the ' + rest + ' without them.')
+    ? GUARDED : null);
+}
+
 function cfgImportFile(file) {
   if (!file) return;
   var r = new FileReader();
   r.onload = function () {
     try {
-      var o = JSON.parse(r.result);
-      if (!o || typeof o !== 'object' || Array.isArray(o)) throw 0;
-      var next = configPlan(o);
-      if (!Object.keys(next).length && !sanitizeCats(o.cats)) throw 0;   /* nothing in it to use */
-      var asks = importAsks(next);
-      /* Cancel keeps the guarded settings as they are and imports the rest. */
-      applyConfig(o, asks.length && !window.confirm('This config file changes:\n\n- ' +
-        asks.join('\n- ') + '\n\nApply these changes? Cancel imports the rest of the file without them.')
-        ? GUARDED : null);
+      loadConfig(r.result, 'config file', 'file');
       cfgFlash('LOADED');
     } catch (e) { cfgFlash('NOT A CONFIG FILE'); }
   };
@@ -1559,10 +1565,9 @@ function syncPull() {
     .then(function (j) {
       var f = j.files && j.files[SYNC_FILE];
       if (!f || !f.content) throw 404;
-      var o = JSON.parse(f.content);
-      if (!o || typeof o !== 'object' || Array.isArray(o)) throw 0;
+      loadConfig(f.content, 'gist', 'gist');
       S.syncAt = Date.now();
-      applyConfig(o);
+      persist();
       syncFlash('PULLED');
     })
     .catch(function (e) { syncFlash(syncErr(e)); });

@@ -393,6 +393,47 @@ test('PUSH pressed again before GitHub answers makes no second gist', async () =
   assert.deepEqual(sent, ['POST', 'POST', 'PATCH']);
 });
 
+/* a tab whose gist holds content, with everything filled in for a PULL */
+async function withGist(content, opt) {
+  const b = new Browser({ fetch: async (url) => (url.startsWith('https://api.github.com/')
+    ? Response.json({ files: { 'jp-startpage.json': { content: JSON.stringify(content) } } })
+    : new Promise(() => {})), ...opt });
+  const tab = await b.open();
+  tab.press('Config');
+  tab.press('GIST');
+  tab.type('gtoken', 'made-up');
+  tab.type('gid', 'abc123');
+  return tab;
+}
+
+test('PULL asks before the same settings as an import', async () => {
+  const gist = { city: 'OSLO', engine: 'c', engineCustom: 'https://attacker.example/?q=%s', geoMode: 'approx', linkIcons: true };
+  for (const yes of [false, true]) {
+    const tab = await withGist(gist, { confirm: () => yes });
+    tab.press('PULL');
+    await settle();
+    assert.deepEqual(tab.asked, ['This gist changes:\n\n' +
+      '- Weather location to APPROX, which sends your IP address to FreeIPAPI\n' +
+      '- Default search engine to CUSTOM (attacker.example)\n' +
+      '- Custom search engine to attacker.example\n' +
+      '- Favicons to ON, which sends your link domains to Google\n\n' +
+      'Apply these changes? Cancel imports the rest of the gist without them.']);
+    const now = tab.peek('S');
+    assert.equal(now.city, 'OSLO');
+    assert.deepEqual([now.engine, now.engineCustom, now.geoMode, now.linkIcons],
+      yes ? ['c', gist.engineCustom, 'approx', true] : ['k', '', 'manual', false]);
+    assert.ok(tab.shows('PULLED'));
+  }
+});
+
+test('PULL of a gist with no usable setting fails', async () => {
+  const tab = await withGist({ name: 'x', version: '1.0.0' });
+  tab.press('PULL');
+  await settle();
+  assert.ok(tab.shows('FAILED'));
+  assert.equal(tab.peek('S').syncAt, 0);
+});
+
 /* ------------------------------------------------------------------ *
  * profile sync
  * ------------------------------------------------------------------ */

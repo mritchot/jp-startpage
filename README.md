@@ -216,7 +216,7 @@ Make a [classic personal access token](https://github.com/settings/tokens) with 
 
 **PUSH** writes your current setup to a gist. The first push creates a secret one and fills in the gist ID.
 
-**PULL** reads that gist back and applies it.
+**PULL** reads that gist back and applies it. It asks first about the same changes as `IMPORT`.
 
 On the second browser, paste the same token and the same gist ID, then PULL.
 
