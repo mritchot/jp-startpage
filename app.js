@@ -340,7 +340,7 @@ function catchUp(force) {
 
 function takeSettings(next) {
   var place = wxKey(), cats = S.cats;
-  if (next.geoMode !== S.geoMode) WX_LABEL = '';
+  if (next.geoMode !== S.geoMode) { WX_LABEL = ''; _wxKey = null; }   /* a mode changed and changed back needs its place again */
   Object.assign(S, next);
   S.imgIdx = Math.max(0, Math.min(S.imgIdx, S.imgs.length - 1));
   if (S.cats !== cats) settleCats();

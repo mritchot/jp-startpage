@@ -1047,6 +1047,27 @@ test('a city picked in one tab gets its forecast in the other, which does not as
   assert.equal(asked.length, before + 2);   /* the place and its forecast */
 });
 
+test('a weather mode changed and changed back in one tab leaves the other its place name', async () => {
+  const asked = [], city = weather({ TOKYO: 7 }), berlin = { latitude: 52.5, longitude: 13.4, cityName: 'BERLIN' };
+  const forecast = { current: { temperature_2m: 3, weather_code: 0 }, daily: { temperature_2m_max: [5], temperature_2m_min: [1] } };
+  const b = new Browser({ fetch: (url) => {
+    asked.push(url);
+    if (/freeipapi/.test(url)) return Promise.resolve(Response.json(berlin));
+    return /latitude=52/.test(url) ? Promise.resolve(Response.json(forecast)) : city(url);
+  } });
+  const a = await b.open();
+  a.press('Config');
+  a.press('APPROX');
+  await settle();
+  const c = await b.open();
+  assert.deepEqual([a, c].map((t) => t.read('wx-city')), ['BERLIN · 天気', 'BERLIN · 天気']);
+  for (const mode of ['MANUAL', 'APPROX']) { a.press(mode); await settle(); }
+  const before = asked.length;
+  await b.wait(5000);
+  assert.deepEqual([c.read('wx-city'), c.read('wx-temp')], ['BERLIN · 天気', '3°']);
+  assert.equal(asked.length, before);
+});
+
 test('offline, the built-in values stand in for the city the page opens with', async () => {
   const b = new Browser({ fetch: () => Promise.reject(new TypeError('offline')) }), tab = await b.open();
   assert.equal(tab.read('wx-temp'), '26°');
