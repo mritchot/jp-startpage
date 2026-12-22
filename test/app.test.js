@@ -1,0 +1,196 @@
+'use strict';
+
+/* Run with: node --test
+   app.js runs unchanged in a node:vm context, on small stand-ins for the parts
+   of a browser it touches. A Browser is one profile: the storage its tabs
+   share, a clock that moves only when a test moves it, and the network. */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+/* peek(name) reads a variable from inside the app's own scope */
+const APP = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8')
+  .replace(/\}\)\(\);\s*$/, 'window.peek = function (name) { return eval(name); };\n})();');
+
+const LS = 'jp-startpage-v1';
+
+const copy = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+
+/* ------------------------------------------------------------------ *
+ * stand-ins
+ * ------------------------------------------------------------------ */
+class Node {
+  constructor(page, tag) {
+    Object.assign(this, {
+      page, tagName: tag.toUpperCase(), children: [], parentNode: null, attrs: {}, on: {}, text: '', value: '',
+      style: { setProperty() {} }, classList: { toggle() {} },
+      scrollTop: 0, scrollLeft: 0, scrollWidth: 0, clientWidth: 0, offsetLeft: 0, offsetWidth: 0
+    });
+  }
+  get className() { return this.attrs.class || ''; }
+  set className(v) { this.attrs.class = v; }
+  get firstChild() { return this.children[0] || null; }
+  get isConnected() { return this.page.body.contains(this); }
+  get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join('') : this.text; }
+  set textContent(v) { this.children.slice().forEach((c) => c.remove()); this.text = String(v); }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  hasAttribute(k) { return k in this.attrs; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  addEventListener(type, fn) { (this.on[type] = this.on[type] || []).push(fn); }
+  appendChild(n) {
+    if (n.tagName === '#FRAGMENT') { n.children.slice().forEach((c) => this.appendChild(c)); return n; }
+    n.remove();
+    n.parentNode = this;
+    this.children.push(n);
+    return n;
+  }
+  removeChild(n) { this.children.splice(this.children.indexOf(n), 1); n.parentNode = null; return n; }
+  remove() { if (this.parentNode) this.parentNode.removeChild(this); }
+  contains(n) { while (n && n !== this) n = n.parentNode; return !!n; }
+  all() { return this.children.flatMap((c) => [c, ...c.all()]); }
+  querySelectorAll(selector) {   /* [name] and [name="value"] only */
+    const m = selector.match(/^\w*\[([\w-]+)(?:="([^"]*)")?\]$/);
+    if (!m) throw new SyntaxError('not a valid selector: ' + selector);
+    return this.all().filter((n) => n.hasAttribute(m[1]) && (m[2] === undefined || n.getAttribute(m[1]) === m[2]));
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  getBoundingClientRect() { return { left: 0, right: 0, top: 0, width: 0, height: 0 }; }
+  getContext() { return { fillRect() {} }; }
+  toDataURL() { return 'data:,'; }
+  setSelectionRange() {}
+  fire(type) {
+    const e = { type, target: this, currentTarget: this, preventDefault() {}, stopPropagation() {} };
+    for (let n = this; n; n = n.parentNode) (n.on[type] || []).slice().forEach((fn) => fn.call(n, e));
+    this.page.emit(type, e);
+  }
+  focus() { if (this.page.focused !== this) { this.page.blur(); this.page.focused = this; } }
+}
+
+class Browser {
+  constructor(opt) {
+    Object.assign(this, {
+      store: new Map(), tabs: [], timers: [], now: new Date(2026, 11, 22, 12).getTime(), protocol: 'https:',
+      fetch: () => new Promise(() => {}), confirm: () => true
+    }, opt);
+  }
+  json(key) { return JSON.parse(this.store.has(key) ? this.store.get(key) : 'null'); }
+  async open() {
+    const tab = new Tab(this);
+    this.tabs.push(tab);
+    tab.run();
+    await settle();
+    return tab;
+  }
+  close(tab) {
+    this.tabs = this.tabs.filter((t) => t !== tab);
+    this.timers = this.timers.filter((t) => t.tab !== tab);
+  }
+  async wait(ms) {
+    const end = this.now + ms;
+    for (;;) {
+      await settle();
+      const next = this.timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!next) break;
+      this.now = Math.max(this.now, next.at);
+      if (next.every) next.at = this.now + next.every; else this.timers.splice(this.timers.indexOf(next), 1);
+      next.fn();
+    }
+    this.now = end;
+  }
+}
+
+class Tab {
+  constructor(browser) {
+    Object.assign(this, { browser, on: {}, focused: null, reloads: 0, asked: [] });
+    this.head = new Node(this, 'head');
+    this.body = new Node(this, 'body');
+    this.root = this.body.appendChild(new Node(this, 'div'));
+  }
+  emit(type, e) { (this.on[type] || []).slice().forEach((fn) => fn(e || { type })); }
+  blur() { const was = this.active; this.focused = null; if (was !== this.body) was.fire('focusout'); }
+  get active() { return this.focused && this.body.contains(this.focused) ? this.focused : this.body; }
+
+  /* what a user does: press a button by its label, type into a field by its data-k */
+  button(name) {
+    return this.body.all().find((n) => n.getAttribute('role') === 'button' &&
+      (n.getAttribute('aria-label') === name || n.textContent === name));
+  }
+  press(name) { const n = this.button(name); assert.ok(n, 'no button ' + name); this.blur(); n.fire('click'); }
+  field(key) { return this.body.querySelector('[data-k="' + key + '"]'); }
+  type(key, value) { const n = this.field(key); n.focus(); n.value = value; n.fire('input'); }
+  read(className) { return this.body.all().find((n) => n.className === className).textContent; }
+
+  run() {
+    const tab = this, b = this.browser;
+    const listen = (type, fn) => { (tab.on[type] = tab.on[type] || []).push(fn); };
+    const timer = (fn, ms, every) => { const t = { tab, fn, at: b.now + (ms || 0), every }; b.timers.push(t); return t; };
+    const cancel = (t) => { b.timers = b.timers.filter((x) => x !== t); };
+    const tell = (key, newValue) => b.tabs.forEach((t) => {
+      if (t !== tab) queueMicrotask(() => t.emit('storage', { type: 'storage', key, newValue }));
+    });
+    const window = {
+      console, JSON, Promise, URL, TextEncoder, TextDecoder, AbortController, Blob, atob,
+      Date: class extends Date { constructor(...a) { super(...(a.length ? a : [b.now])); } static now() { return b.now; } },
+      setTimeout: (fn, ms) => timer(fn, ms), clearTimeout: cancel,
+      setInterval: (fn, ms) => timer(fn, ms, ms), clearInterval: cancel,
+      requestAnimationFrame: (fn) => timer(fn, 16), performance: { now: () => b.now },
+      innerWidth: 1400, innerHeight: 900, matchMedia: () => ({ matches: true, addEventListener() {} }),
+      addEventListener: listen, navigator: {},
+      location: { protocol: b.protocol, reload() { tab.reloads++; } },
+      fetch: (url, opt) => b.fetch(url, opt || {}),
+      confirm: (text) => { tab.asked.push(text); return b.confirm(text); },
+      localStorage: {
+        getItem: (k) => (b.store.has(k) ? b.store.get(k) : null),
+        setItem: (k, v) => { if (b.store.get(k) !== v) { b.store.set(k, v); tell(k, v); } },
+        removeItem: (k) => { if (b.store.delete(k)) tell(k, null); }
+      },
+      document: {
+        readyState: 'complete', head: tab.head, body: tab.body, addEventListener: listen,
+        get activeElement() { return tab.active; },
+        getElementById: () => tab.root, querySelector: (s) => tab.head.querySelector(s),
+        createElement: (tag) => new Node(tab, tag), createDocumentFragment: () => new Node(tab, '#fragment'),
+        createTextNode: (text) => Object.assign(new Node(tab, '#text'), { text })
+      }
+    };
+    window.window = window;
+    vm.runInContext(APP, vm.createContext(window), { filename: 'app.js' });
+    this.peek = window.peek;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * rotation
+ * ------------------------------------------------------------------ */
+test('DAY and WEEK turn at local midnight, and a week starts on Monday', async (t) => {
+  const zone = process.env.TZ;
+  t.after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+  /* New York and Santiago change their clocks, Santiago at midnight itself */
+  for (const tz of ['Asia/Singapore', 'America/New_York', 'America/Santiago']) {
+    process.env.TZ = tz;
+    const b = new Browser({ now: new Date(2026, 11, 22, 7, 59).getTime() });
+    const tab = await b.open(), first = tab.read('quote-t');
+    b.now = new Date(2026, 11, 22, 23, 59, 50).getTime();
+    await b.wait(5000);
+    assert.equal(tab.read('quote-t'), first, tz + ' before midnight');
+    await b.wait(10000);
+    assert.notEqual(tab.read('quote-t'), first, tz + ' after midnight');
+
+    const bucketOf = tab.peek('bucketOf');
+    let was = null;
+    for (let at = Date.UTC(2026, 0, 2); at < Date.UTC(2027, 0, 2); at += 1800000) {
+      const d = new Date(at);
+      const now = { date: d.getDate(), day: bucketOf('day', at), week: bucketOf('week', at) };
+      const turned = was && now.date !== was.date;
+      if (was) {
+        assert.equal(now.day - was.day, turned ? 1 : 0, tz + ' day at ' + d);
+        assert.equal(now.week - was.week, turned && d.getDay() === 1 ? 1 : 0, tz + ' week at ' + d);
+      }
+      was = now;
+    }
+  }
+});
+

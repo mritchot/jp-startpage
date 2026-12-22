@@ -594,11 +594,14 @@ function ingest(files) {
   });
 }
 
+/* Days and weeks turn at local midnight, and a week starts on Monday. The day
+   is counted from the calendar date, because a day on which the clocks change
+   is not 24 hours long. */
 function bucketOf(sched, now) {
   if (sched === 'hour') return Math.floor(now / 3600000);
-  if (sched === 'day')  return Math.floor(now / 86400000);
-  if (sched === 'week') return Math.floor(now / 604800000);
-  return sched;
+  if (sched !== 'day' && sched !== 'week') return sched;
+  var d = new Date(now), day = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000;
+  return sched === 'day' ? day : Math.floor((day + 3) / 7);   /* day 0 was a Thursday */
 }
 /* The image schedule is checked against a persisted timestamp, not a
    module variable: a new-tab page rarely lives across an hour or day
