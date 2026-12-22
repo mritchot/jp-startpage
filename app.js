@@ -1904,6 +1904,17 @@ function parseQuery(q) {
 function typing() { return S.line.charAt(0) === '/'; }
 function queryText() { return S.line.replace(/^\//, ''); }
 
+/* The text without its last character, as Backspace leaves it in a text field:
+   an emoji goes whole, and an accent goes before its letter. */
+function chop(s) {
+  var last = Array.from(s).pop();
+  if (Intl.Segmenter) {
+    var whole = Array.from(new Intl.Segmenter().segment(s)).pop().segment;
+    if (/\p{ExtPict}|\p{RI}|\p{VS}/u.test(whole)) last = whole;
+  }
+  return s.slice(0, -last.length);
+}
+
 function submitLine() {
   var r = parseQuery(queryText());
   if (!r.term.trim()) return;
@@ -1929,7 +1940,7 @@ function handleKey(e) {
   if (typing()) {
     if (e.key === 'Escape')    { e.preventDefault(); setLine(''); return; }
     if (e.key === 'Enter')     { e.preventDefault(); submitLine(); return; }
-    if (e.key === 'Backspace') { e.preventDefault(); setLine(S.line.slice(0, -1)); return; }
+    if (e.key === 'Backspace') { e.preventDefault(); setLine(chop(S.line)); return; }
     if (e.key.length === 1)    { e.preventDefault(); setLine(S.line + e.key); return; }
     return;
   }

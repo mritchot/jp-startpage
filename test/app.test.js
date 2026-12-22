@@ -702,6 +702,32 @@ test('characters typed with Option on a Mac reach the search line', async () => 
   }
 });
 
+test('Backspace removes a whole character from the search line', async () => {
+  const tab = await new Browser().open(), S = tab.peek('S');
+  const after = (text) => {
+    S.line = '/a' + text;
+    tab.key('Backspace');
+    return S.line;
+  };
+  const whole = {
+    letter: 'b', emoji: '\u{1f44d}', 'skin tone': '\u{1f44d}\u{1f3fd}', flag: '\u{1f1f8}\u{1f1ec}',
+    family: '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}', heart: '\u2764\ufe0f', keycap: '1\ufe0f\u20e3',
+    'rare kanji': '\u{20bb7}', 'kanji variant': '\u845b\u{e0100}'
+  };
+  for (const name in whole) {
+    assert.equal(after(whole[name]), '/a', name);
+    assert.equal(after(whole[name] + whole[name]), '/a' + whole[name], name);
+  }
+  assert.equal(after('e\u0301'), '/ae');   /* a separate accent, and a Thai tone mark, go first */
+  assert.equal(after('\u0e17\u0e35\u0e48'), '/a\u0e17\u0e35');
+  S.line = '/';
+  tab.key('Backspace');
+  assert.equal(S.line, '');
+
+  tab.peek('Intl').Segmenter = undefined;   /* an older browser */
+  assert.equal(after(whole.emoji), '/a');
+});
+
 test('the hotkey that a name shows is the one that works', async () => {
   const tab = await new Browser().open(), S = tab.peek('S');
   const shown = () => tab.peek('D').panels.children[0].children[0].textContent;
