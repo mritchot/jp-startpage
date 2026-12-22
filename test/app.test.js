@@ -108,6 +108,44 @@ function idb(b) {
   } };
 }
 
+/* The extension's sync storage, which one account shares between its machines.
+   refuse(method, arg) picks calls that fail. Listeners hear of a write before
+   the page that made it gets its callback. */
+class Profile {
+  constructor() { Object.assign(this, { items: {}, writes: 0, listeners: [], refuse: () => false }); }
+  get setup() {
+    let raw = '';
+    for (let i = 0; i < this.items.pmeta.n; i++) raw += this.items['p' + i];
+    return JSON.parse(raw);
+  }
+  change(next) {
+    const changes = {};
+    Object.keys(next).forEach((k) => {
+      changes[k] = { oldValue: this.items[k], newValue: next[k] };
+      if (next[k] === undefined) delete this.items[k]; else this.items[k] = next[k];
+    });
+    this.listeners.slice().forEach((l) => l.fn(copy(changes), 'sync'));
+  }
+  api(tab) {
+    const runtime = {};
+    const call = (method, run) => (arg, done) => queueMicrotask(() => {
+      const refused = this.refuse(method, arg);
+      const out = refused ? undefined : run(copy(arg));
+      if (refused) runtime.lastError = { message: 'refused' };
+      done(out);
+      delete runtime.lastError;
+    });
+    return { runtime, storage: {
+      onChanged: { addListener: (fn) => this.listeners.push({ tab, fn }) },
+      sync: {
+        get: call('get', () => copy(this.items)),
+        set: call('set', (items) => { this.writes++; this.change(items); }),
+        remove: call('remove', (keys) => { this.change(Object.fromEntries(keys.map((k) => [k, undefined]))); })
+      }
+    } };
+  }
+}
+
 class Browser {
   constructor(opt) {
     Object.assign(this, {
@@ -126,6 +164,7 @@ class Browser {
   close(tab) {
     this.tabs = this.tabs.filter((t) => t !== tab);
     this.timers = this.timers.filter((t) => t.tab !== tab);
+    if (this.profile) this.profile.listeners = this.profile.listeners.filter((l) => l.tab !== tab);
   }
   async wait(ms) {
     const end = this.now + ms;
@@ -201,6 +240,7 @@ class Tab {
         createTextNode: (text) => Object.assign(new Node(tab, '#text'), { text })
       }
     };
+    if (b.profile) window.chrome = b.profile.api(tab);
     window.window = window;
     vm.runInContext(APP, vm.createContext(window), { filename: 'app.js' });
     this.peek = window.peek;
@@ -280,4 +320,63 @@ test('PUSH pressed again before GitHub answers makes no second gist', async () =
   await settle();
   tab.press('PUSH');
   assert.deepEqual(sent, ['POST', 'POST', 'PATCH']);
+});
+
+/* ------------------------------------------------------------------ *
+ * profile sync
+ * ------------------------------------------------------------------ */
+const machine = (profile) => new Browser({ profile, protocol: 'chrome-extension:' });
+async function syncOn(b) {
+  const tab = await b.open();
+  tab.press('Config');
+  tab.press('PROFILE SYNC OFF');
+  await b.wait(3000);
+  return tab;
+}
+
+test('a refused write leaves the stored setup whole', async () => {
+  const profile = new Profile(), b = machine(profile), tab = await syncOn(b);
+  tab.press('CUSTOM');
+  tab.type('qcustom', 'q'.repeat(12000));
+  await b.wait(3000);
+  const stored = copy(profile.items);
+  assert.equal(stored.pmeta.n, 3);
+
+  /* a rate limit counts set and remove apart */
+  profile.refuse = (method) => method === 'set';
+  tab.type('qcustom', 'short');
+  await b.wait(3000);
+  assert.equal(tab.peek('_psMsg'), 'SYNC REFUSED THE WRITE');
+  assert.deepEqual(profile.items, stored);
+
+  profile.refuse = () => false;
+  tab.type('qcustom', 'shorter');
+  await b.wait(3000);
+  assert.equal(profile.setup.quoteCustom, 'shorter');
+  assert.deepEqual(Object.keys(profile.items), ['p0', 'pmeta']);
+});
+
+test('a setup in few parts replaces one in many that fills the storage', async () => {
+  const profile = new Profile(), b = machine(profile), tab = await syncOn(b);
+  const raw = JSON.stringify({ ...profile.setup, quoteCustom: 'q'.repeat(90000) }), items = {};
+  for (let i = 0; i * 4000 < raw.length; i++) items['p' + i] = raw.slice(i * 4000, (i + 1) * 4000);
+  items.pmeta = { ...profile.items.pmeta, n: Object.keys(items).length, at: b.now, rev: 'far' };
+  profile.change(items);
+  await b.wait(3000);
+
+  profile.refuse = (method, change) => method === 'set' && JSON.stringify({ ...profile.items, ...change }).length > 102400;
+  tab.type('city', 'OSLO');
+  await b.wait(3000);
+  assert.equal(profile.setup.city, 'OSLO');
+  assert.ok(profile.items.pmeta.n < items.pmeta.n);
+  assert.equal(Object.keys(profile.items).length, profile.items.pmeta.n + 1);
+});
+
+test('a damaged setup is not taken for empty storage', async () => {
+  const profile = new Profile(), b = machine(profile), tab = await syncOn(b);
+  b.close(tab);
+  delete profile.items.p0;
+  const stored = copy(profile.items);
+  await syncOn(machine(profile));
+  assert.deepEqual(profile.items, stored);
 });

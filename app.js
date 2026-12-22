@@ -1376,10 +1376,12 @@ function psPush(loud) {
     body.pmeta = { n: chunks.length, at: Date.now(), rev: 'r' + Date.now() + Math.random().toString(36).slice(2, 6) };
     if (psBytes(body) > PS_MAX) { psFlash('TOO LARGE TO SYNC'); return; }
 
-    /* a shorter payload must not leave the old tail behind */
+    /* A shorter payload must not leave the old tail behind. The write itself empties
+       the tail, so the area quota never counts both, and a refused write leaves the
+       stored setup whole. */
     var stale = [];
     Object.keys(all).forEach(function (k) {
-      if (/^p\d+$/.test(k) && body[k] === undefined) stale.push(k);
+      if (/^p\d+$/.test(k) && body[k] === undefined) { stale.push(k); body[k] = ''; }
     });
     var done = function () {
       S.profileAt = body.pmeta.at;
@@ -1389,15 +1391,8 @@ function psPush(loud) {
     /* before the write: storage.onChanged fires in the writing context too */
     _psRev = body.pmeta.rev;
     psDo('set', body, function (ok) {
-      if (ok) { if (stale.length) psDo('remove', stale, done); else done(); return; }
-      /* Coarser chunking than what is stored can push the transient total past
-         the area quota. Clear the leftovers and try once more. */
-      if (!stale.length) { psFlash('SYNC REFUSED THE WRITE'); return; }
-      psDo('remove', stale, function () {
-        psDo('set', body, function (ok2) {
-          if (ok2) done(); else psFlash('SYNC REFUSED THE WRITE');
-        });
-      });
+      if (!ok) { psFlash('SYNC REFUSED THE WRITE'); return; }
+      if (stale.length) psDo('remove', stale, done); else done();
     });
   });
 }
@@ -1448,7 +1443,7 @@ function psReconcile() {
   psGet(function (all) {
     if (all === null) return;   /* a failed read must not be mistaken for empty storage */
     var got = psUnpack(all);
-    if (!got) { psPush(false); return; }
+    if (!got) { if (!all.pmeta) psPush(false); return; }   /* damaged is not empty */
     var remote = got.meta.at || 0;
     if (remote > (S.profileAt || 0)) {
       _psRev = got.meta.rev;
