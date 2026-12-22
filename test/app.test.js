@@ -114,7 +114,7 @@ function idb(b) {
    refuse(method, arg) picks calls that fail. Listeners hear of a write before
    the page that made it gets its callback. */
 class Profile {
-  constructor() { Object.assign(this, { items: {}, writes: 0, listeners: [], refuse: () => false }); }
+  constructor() { Object.assign(this, { items: {}, reads: 0, writes: 0, listeners: [], refuse: () => false }); }
   get setup() {
     let raw = '';
     for (let i = 0; i < this.items.pmeta.n; i++) raw += this.items['p' + i];
@@ -140,7 +140,7 @@ class Profile {
     return { runtime, storage: {
       onChanged: { addListener: (fn) => this.listeners.push({ tab, fn }) },
       sync: {
-        get: call('get', () => copy(this.items)),
+        get: call('get', () => { this.reads++; return copy(this.items); }),
         set: call('set', (items) => { this.writes++; this.change(items); }),
         remove: call('remove', (keys) => { this.change(Object.fromEntries(keys.map((k) => [k, undefined]))); })
       }
@@ -265,6 +265,16 @@ const weather = (temps) => (url) => new Promise((answer) => {
   }));
 });
 
+/* The extension on one of the machines that share a profile */
+const machine = (profile) => new Browser({ profile, protocol: 'chrome-extension:' });
+async function syncOn(b) {
+  const tab = await b.open();
+  tab.press('Config');
+  tab.press('PROFILE SYNC OFF');
+  await b.wait(3000);
+  return tab;
+}
+
 /* ------------------------------------------------------------------ *
  * two tabs
  * ------------------------------------------------------------------ */
@@ -329,8 +339,7 @@ for (const asleep of [false, true]) {
   });
 
   test(older + ' starts over after RESET DEFAULTS in another, and writes nothing back', async () => {
-    const b = new Browser({ protocol: 'chrome-extension:' }), a = await b.open();
-    a.press('Config');
+    const b = machine(new Profile()), a = await syncOn(b);
     a.press('GIST');
     a.type('gtoken', 'made-up');
     await a.addImages('one.png');
@@ -438,7 +447,7 @@ test('a tab shows another one\'s change at once, or as soon as it is not busy, a
     c.press('°' + b.json(LS).unit);
     await b.wait(5000);
     assert.equal(a.read('wx-temp'), was);
-    assert.equal(a.field('greeting'), field);
+    assert.ok(a.field('greeting') === field, 'the field stays');
     stop();
     await b.wait(2000);
     assert.notEqual(a.read('wx-temp'), was);
@@ -732,13 +741,17 @@ test('a file with no usable setting is not a config file', async () => {
   assert.deepEqual(copy(tab.peek('exportable')()), { ...before, city: 'OSLO' });
 });
 
-test('an import that changes the weather mode drops the old place name', async () => {
-  const b = new Browser({ fetch: weather({ TOKYO: 7 }) }), tab = await b.open();
+test('a weather mode that comes from an import or another machine drops the old place name', async () => {
+  const profile = new Profile(), b = machine(profile), c = machine(profile);
+  b.fetch = c.fetch = weather({ TOKYO: 7 });
+  const tab = await syncOn(b), far = await syncOn(c);
   assert.equal(tab.read('wx-temp'), '7°');
-  tab.press('Config');
-  await tab.importFile({ geoMode: 'approx' });
-  assert.equal(tab.peek('S').geoMode, 'approx');
-  assert.ok(tab.shows('LOCATING…'));
+  await far.importFile({ geoMode: 'approx' });
+  await c.wait(3000);
+  for (const t of [far, tab]) {
+    assert.equal(t.peek('S').geoMode, 'approx');
+    assert.ok(t.shows('LOCATING…'));
+  }
 });
 
 /* ------------------------------------------------------------------ *
@@ -840,15 +853,6 @@ test('PULL of a gist with no usable setting fails', async () => {
 /* ------------------------------------------------------------------ *
  * profile sync
  * ------------------------------------------------------------------ */
-const machine = (profile) => new Browser({ profile, protocol: 'chrome-extension:' });
-async function syncOn(b) {
-  const tab = await b.open();
-  tab.press('Config');
-  tab.press('PROFILE SYNC OFF');
-  await b.wait(3000);
-  return tab;
-}
-
 test('a refused write leaves the stored setup whole', async () => {
   const profile = new Profile(), b = machine(profile), tab = await syncOn(b);
   tab.press('CUSTOM');
@@ -865,9 +869,9 @@ test('a refused write leaves the stored setup whole', async () => {
   assert.deepEqual(profile.items, stored);
 
   profile.refuse = () => false;
-  tab.type('qcustom', 'shorter');
-  await b.wait(3000);
-  assert.equal(profile.setup.quoteCustom, 'shorter');
+  b.close(tab);
+  await b.open();   /* the next start tries again */
+  assert.equal(profile.setup.quoteCustom, 'short');
   assert.deepEqual(Object.keys(profile.items), ['p0', 'pmeta']);
 });
 
@@ -888,10 +892,209 @@ test('a setup in few parts replaces one in many that fills the storage', async (
 });
 
 test('a damaged setup is not taken for empty storage', async () => {
+  for (const missing of ['pmeta', 'p0']) {
+    const profile = new Profile(), b = machine(profile), tab = await syncOn(b);
+    b.close(tab);
+    delete profile.items[missing];
+    const c = machine(profile), fresh = await syncOn(c);
+    fresh.type('city', 'OSLO');
+    await c.wait(3000);
+    assert.equal(profile.writes, 1, missing);
+    if (missing === 'pmeta') continue;
+    await b.open();   /* this machine knows what is missing */
+    assert.equal(profile.setup.city, 'TOKYO');
+  }
+});
+
+test('a failed read of the profile writes nothing', async () => {
   const profile = new Profile(), b = machine(profile), tab = await syncOn(b);
+  profile.refuse = (method) => method === 'get';
+  tab.type('city', 'OSLO');
+  await b.wait(3000);
+  await b.open();
+  assert.deepEqual([profile.writes, profile.setup.city], [1, 'TOKYO']);
+  profile.refuse = () => false;
+  await b.open();
+  assert.equal(profile.setup.city, 'OSLO');
+});
+
+test('a change made just before the page closes is pushed at the next start', async () => {
+  const profile = new Profile(), b = machine(profile), c = machine(profile);
+  let tab = await syncOn(b);
+  const far = await syncOn(c);
+  tab.type('greeting', 'one');
   b.close(tab);
-  delete profile.items.p0;
-  const stored = copy(profile.items);
-  await syncOn(machine(profile));
-  assert.deepEqual(profile.items, stored);
+  tab = await b.open();
+  assert.equal(profile.setup.greeting, 'one');
+
+  tab.press('Config');   /* a change from another machine comes first */
+  tab.type('greeting', 'two');
+  tab.press('Add panel');
+  b.close(tab);
+  far.type('city', 'OSLO');
+  far.press('Delete panel');
+  await c.wait(3000);
+  tab = await b.open();
+  for (const setup of [profile.setup, copy(far.peek('S')), copy(tab.peek('S'))]) {
+    assert.deepEqual([setup.greeting, setup.city], ['two', 'OSLO']);
+    assert.match(names(setup.cats), /^forums.* new panel$/);
+  }
+
+  tab.press('Config');   /* the next change comes while the first is on its way */
+  tab.press('24H');
+  profile.refuse = (method) => { if (method === 'set') tab.press('°C'); return false; };
+  await b.wait(2600);
+  profile.refuse = () => false;
+  b.close(tab);
+  tab = await b.open();
+  assert.deepEqual([profile.setup.clock24, profile.setup.unit], [false, 'F']);
+});
+
+test('what an earlier version has synced is taken as it stands', async () => {
+  const profile = new Profile(), b = machine(profile), c = machine(profile), SYNC = 'jp-startpage-sync-v1';
+  let tab = await syncOn(b);
+  const far = await syncOn(c), first = b.store.get(SYNC);
+  tab.type('greeting', 'one');
+  await b.wait(3000);
+  b.close(tab);
+  b.store.set(SYNC, first);   /* it knows nothing of this key, which still holds an older setup */
+  c.now += 1000;
+  far.type('greeting', 'two');
+  await c.wait(3000);
+  tab = await b.open();
+  assert.deepEqual([profile.setup.greeting, tab.peek('S').greeting], ['two', 'two']);
+
+  tab.press('Config');
+  tab.press('24H');
+  b.close(tab);
+  b.store.delete(SYNC);
+  await b.open();
+  assert.equal(profile.setup.clock24, false);
+});
+
+test('turning sync on takes a newer setup as a whole', async () => {
+  const profile = new Profile(), b = machine(profile), c = machine(profile);
+  const tab = await syncOn(b), far = await syncOn(c);
+  tab.press('PROFILE SYNC ON');
+  tab.type('city', 'OSLO');
+  tab.press('24H');
+  c.now += 1000;
+  far.type('city', 'PARIS');
+  await c.wait(3000);
+  tab.press('PROFILE SYNC OFF');
+  await b.wait(3000);
+  for (const setup of [profile.setup, tab.peek('S')]) assert.deepEqual([setup.city, setup.clock24], ['PARIS', true]);
+});
+
+test('a push carries what another tab has stored', async () => {
+  const profile = new Profile(), b = machine(profile), tab = await syncOn(b), c = await b.open();
+  tab.type('city', 'OSLO');
+  c.press('Config');
+  c.press('24H');
+  b.close(c);
+  await b.wait(5000);
+  tab.blur();
+  await b.wait(5000);
+  assert.deepEqual([profile.setup.city, profile.setup.clock24], ['OSLO', false]);
+});
+
+test('sync that ends in one tab ends in another that has a field in use', async () => {
+  /* two timers look for a change by turns, so the field is left at several moments */
+  for (const end of ['PROFILE SYNC ON', 'RESET DEFAULTS']) for (let left = 500; left <= 2500; left += 500) {
+    const profile = new Profile(), b = machine(profile), c = machine(profile);
+    const tab = await syncOn(b), far = await syncOn(c);
+    let next = await b.open();
+    next.press('Config');
+    tab.type('city', 'OSLO');
+    tab.asleep = true;
+    next.press(end);
+    await settle();
+    if (next.reloads) { b.close(next); next = await b.open(); next.press('Config'); }
+    next.type('tabtitle', 'for this computer');
+    far.type('greeting', 'from afar');
+    await c.wait(3000);
+    const writes = profile.writes;
+    await b.wait(left);
+    tab.blur();
+    await b.wait(6000);
+    for (const now of [b.json(LS), tab.peek('S')]) {
+      assert.deepEqual([now.profileSync, now.greeting, now.tabTitle], [false, 'ターミナル接続確立：ハロー', 'for this computer'], end + ' ' + left);
+    }
+    assert.equal(profile.writes, writes);
+  }
+});
+
+test('RESET DEFAULTS while a push is on its way leaves nothing behind', async () => {
+  const profile = new Profile(), b = machine(profile), tab = await syncOn(b), c = await b.open();
+  c.press('Config');
+  profile.refuse = (method) => { if (method === 'set') c.press('RESET DEFAULTS'); return false; };
+  tab.press('24H');
+  await b.wait(3000);
+  assert.deepEqual([...b.store.keys()], []);
+});
+
+test('a change from another machine waits for a field in use and is not overwritten', async () => {
+  const profile = new Profile(), b = machine(profile), c = machine(profile);
+  const tab = await syncOn(b), far = await syncOn(c), field = tab.field('city'), quote = tab.read('quote-t');
+  b.now += 5400000;
+  field.focus();
+  await far.importFile({ greeting: 'from afar', quoteSched: 'hour' });
+  await c.wait(3000);
+  tab.type('city', 'OSLO');
+  await b.wait(10000);
+  assert.ok(tab.field('city') === field, 'the field stays');
+  assert.equal(profile.setup.greeting, 'from afar');
+  tab.blur();
+  await b.wait(3000);
+  for (const setup of [profile.setup, far.peek('S'), tab.peek('S')]) {
+    assert.deepEqual([setup.greeting, setup.city], ['from afar', 'OSLO']);
+  }
+  assert.equal(tab.read('quote-t'), quote);   /* a new schedule starts from here */
+});
+
+test('machines that share a profile never trade writes', async () => {
+  const profile = new Profile(), machines = [machine(profile), machine(profile)], tabs = [];
+  for (const b of machines) tabs.push(await syncOn(b), await b.open());
+  const rest = async () => { for (let i = 0; i < 4; i++) for (const b of machines) await b.wait(3000); };
+  assert.equal(profile.writes, 1);
+  tabs[0].press('24H');
+  await rest();
+  assert.equal(profile.writes, 2);
+
+  /* another version may leave a setting out, order the keys its own way, and
+     name an engine that has no address yet */
+  const { bands, ...setup } = profile.setup;
+  setup.theme = Object.fromEntries(Object.entries(setup.theme).reverse());
+  profile.change({ p0: JSON.stringify({ ...setup, engine: 'c' }), pmeta: { n: 1, at: machines[0].now, rev: 'x' } });
+  machines.forEach((b) => { b.now += 86400000; });
+  await rest();
+  tabs[1].press('Next quote');
+  await machines[1].open();
+  await rest();
+  const reads = profile.reads;
+  await rest();
+  assert.deepEqual([profile.writes, profile.reads], [2, reads]);
+  tabs.forEach((tab) => assert.equal(tab.peek('S').engine, 'c'));
+});
+
+test('PUSH and PULL force either direction', async () => {
+  const profile = new Profile(), b = machine(profile), c = machine(profile);
+  const tab = await b.open(), next = await b.open(), far = await syncOn(c);
+  [tab, next].forEach((t) => t.press('Config'));
+  tab.asleep = true;   /* what the other tab has stored counts as local */
+  next.type('city', 'OSLO');
+  tab.type('greeting', 'here');
+  tab.press('PUSH');
+  await settle();
+  assert.ok(tab.shows('PUSHED'));
+  assert.deepEqual([far.peek('S').greeting, far.peek('S').city], ['here', 'OSLO']);
+
+  far.press('24H');
+  await c.wait(3000);
+  next.type('city', 'PARIS');
+  tab.press('PULL');
+  await settle();
+  assert.ok(tab.shows('PULLED'));
+  const now = b.json(LS);
+  assert.deepEqual([now.greeting, now.city, now.clock24], ['here', 'OSLO', false]);
 });

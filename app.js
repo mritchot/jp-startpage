@@ -8,6 +8,7 @@ var LS_KEY  = 'jp-startpage-v1';
 var IMG_KEY = 'jp-startpage-images-v1';
 var WX_KEY  = 'jp-startpage-wx-v1';
 var Q_KEY   = 'jp-startpage-quotes-v1';
+var PS_KEY  = 'jp-startpage-sync-v1';
 
 /* Index 3 is the user's custom pair (theme.ac / theme.gc). Each preset
    carries both modes, so a GROUND choice has an effect in light mode too. */
@@ -291,10 +292,10 @@ function mergeList(base, mine, theirs) {
     .map(function (k) { return merge(base[b.indexOf(k)], mine[m.indexOf(k)], theirs[t.indexOf(k)]); });
 }
 
-/* This tab's settings, with every one that another tab has changed since _seen
-   taken from the stored text. */
-function withStored(text) {
-  var out = record(), base = parseRecord(_seen), mine = tidy(out, out), theirs = parseRecord(text);
+/* The settings in out, with every one that the other side has changed since base
+   taken from theirs. */
+function takeOver(out, base, theirs) {
+  var mine = tidy(out, out);
   Object.keys(out).forEach(function (k) {
     var v = merge(base[k], mine[k], theirs[k]);
     if (!alike(v, mine[k])) out[k] = v;   /* otherwise it stays as typed */
@@ -302,6 +303,9 @@ function withStored(text) {
   if (!out.cats.length) out.cats = theirs.cats;
   return out;
 }
+
+/* This tab's settings, with what another tab has changed since _seen */
+function withStored(text) { return takeOver(record(), parseRecord(_seen), parseRecord(text)); }
 
 /* A redraw takes the cursor out of a field, closes an open list, and ends a
    live drag. */
@@ -1640,77 +1644,100 @@ function psRaw(all) {
   return raw;
 }
 
-function psPush(loud) {
-  if (!psAvailable()) { if (loud) psFlash('EXTENSION ONLY'); return; }
-  var raw = JSON.stringify(exportable());
-  psGet(function (all) {
-    if (all === null) { if (loud) psFlash('FAILED'); return; }
-    /* Identical content is not worth a write, and refusing it is what stops two
-       machines trading rewrites of the same setup until the rate limit bites. */
-    if (psRaw(all) === raw) {
-      _psRev = all.pmeta.rev;
-      if (all.pmeta.at && S.profileAt !== all.pmeta.at) { S.profileAt = all.pmeta.at; psQuiet(persist); }
-      if (loud) psFlash('ALREADY SAVED'); else if (S.trayOpen) renderTray();
-      return;
-    }
-    var body = {}, chunks = psSlice(raw);
-    chunks.forEach(function (c, i) { body['p' + i] = c; });
-    body.pmeta = { n: chunks.length, at: Date.now(), rev: 'r' + Date.now() + Math.random().toString(36).slice(2, 6) };
-    if (psBytes(body) > PS_MAX) { psFlash('TOO LARGE TO SYNC'); return; }
+/* The setup as this machine last wrote it to the profile or took it from there.
+   What differs from it here is a change of this machine's own. An earlier
+   version moves profileAt without it, so it counts only while the two agree. */
+function psBase() {
+  try {
+    var b = JSON.parse(localStorage.getItem(PS_KEY));
+    if (b.cfg && b.at === S.profileAt) return b.cfg;
+  } catch (e) {}
+  return null;
+}
+function psNote(at, cfg) {
+  S.profileAt = at;
+  psQuiet(persist);
+  if (_leaving) return;
+  try { localStorage.setItem(PS_KEY, JSON.stringify({ at: at, cfg: cfg })); } catch (e) {}
+}
 
-    /* A shorter payload must not leave the old tail behind. The write itself empties
-       the tail, so the area quota never counts both, and a refused write leaves the
-       stored setup whole. */
-    var stale = [];
-    Object.keys(all).forEach(function (k) {
-      if (/^p\d+$/.test(k) && body[k] === undefined) { stale.push(k); body[k] = ''; }
-    });
-    var done = function () {
-      S.profileAt = body.pmeta.at;
-      psQuiet(persist);
-      if (loud) psFlash('PUSHED'); else if (S.trayOpen) renderTray();
-    };
-    /* before the write: storage.onChanged fires in the writing context too */
-    _psRev = body.pmeta.rev;
-    psDo('set', body, function (ok) {
-      if (!ok) { psFlash('SYNC REFUSED THE WRITE'); return; }
-      if (stale.length) psDo('remove', stale, done); else done();
-    });
+/* Writes the setup here over the one in all, which was just read */
+function psWrite(all, loud) {
+  var raw = JSON.stringify(exportable());
+  /* Identical content is not worth a write, and refusing it is what stops two
+     machines trading rewrites of the same setup until the rate limit bites. */
+  if (psRaw(all) === raw) {
+    psNote(all.pmeta.at, exportable());
+    if (loud) psFlash('ALREADY SAVED'); else if (S.trayOpen) renderTray();
+    return;
+  }
+  var body = {}, chunks = psSlice(raw);
+  chunks.forEach(function (c, i) { body['p' + i] = c; });
+  body.pmeta = { n: chunks.length, at: Date.now(), rev: 'r' + Date.now() + Math.random().toString(36).slice(2, 6) };
+  if (psBytes(body) > PS_MAX) { psFlash('TOO LARGE TO SYNC'); return; }
+
+  /* A shorter payload must not leave the old tail behind. The write itself empties
+     the tail, so the area quota never counts both, and a refused write leaves the
+     stored setup whole. */
+  var stale = [];
+  Object.keys(all).forEach(function (k) {
+    if (/^p\d+$/.test(k) && body[k] === undefined) { stale.push(k); body[k] = ''; }
+  });
+  var done = function () {
+    psNote(body.pmeta.at, JSON.parse(raw));
+    if (loud) psFlash('PUSHED'); else if (S.trayOpen) renderTray();
+  };
+  /* before the write: storage.onChanged fires in the writing context too */
+  _psRev = body.pmeta.rev;
+  psDo('set', body, function (ok) {
+    if (!ok) { psFlash('SYNC REFUSED THE WRITE'); return; }
+    if (stale.length) psDo('remove', stale, done); else done();
   });
 }
 
 function psQueue() {
   if (_psApplying || !S.profileSync || !psAvailable()) return;
   clearTimeout(_psWrite);
-  _psWrite = setTimeout(function () { if (S.profileSync) psPush(false); }, PS_DEBOUNCE);
+  _psWrite = setTimeout(psReconcile, PS_DEBOUNCE);
 }
 
-function psPull(loud) {
-  if (!psAvailable()) { if (loud) psFlash('EXTENSION ONLY'); return; }
+/* Puts a setup from the profile in place. Unlike applyConfig() it leaves nothing
+   out, because a value left out would count as a change made here. */
+function psTake(cfg) {
+  takeSettings(cfg);
+  S.imgAt = S.quoteAt = Date.now();
+  applyQuotes();
+  applyTheme();
+  render();
+  fetchWeather();
+}
+
+/* The two buttons force either direction. */
+function psPush() {
+  if (!psAvailable()) { psFlash('EXTENSION ONLY'); return; }
   psGet(function (all) {
-    if (all === null) { if (loud) psFlash('FAILED'); return; }
+    if (all === null) { psFlash('FAILED'); return; }
+    catchUp(true);
+    psWrite(all, true);
+  });
+}
+function psPull() {
+  if (!psAvailable()) { psFlash('EXTENSION ONLY'); return; }
+  psGet(function (all) {
+    if (all === null) { psFlash('FAILED'); return; }
     var got = psUnpack(all);
-    if (!got) { if (loud) psFlash('NOTHING STORED'); return; }
-    _psRev = got.meta.rev;
-    S.profileAt = got.meta.at || Date.now();
-    psQuiet(function () { applyConfig(got.cfg); });
-    if (loud) psFlash('PULLED');
+    if (!got) { psFlash('NOTHING STORED'); return; }
+    catchUp(true);
+    psTake(tidy(got.cfg, exportable()));
+    psNote(got.meta.at, got.cfg);
+    psFlash('PULLED');
   });
 }
 
-/* Another machine wrote. Skip our own echo, and hold off while a tray field has
-   the cursor — rewriting the DOM under a caret reads as the page fighting back. */
+/* Another machine wrote, or another tab did. Skip our own echo. */
 function psRemote(changes, area) {
-  if (area !== 'sync' || !S.profileSync) return;
-  if (!changes || !changes.pmeta || !changes.pmeta.newValue) return;
-  if (changes.pmeta.newValue.rev === _psRev) return;
-  var a = document.activeElement, tag = (a && a.tagName) || '';
-  if (tag === 'INPUT' || tag === 'TEXTAREA') {
-    setTimeout(function () { psRemote(changes, area); }, 1500);
-    return;
-  }
-  psPull(false);
-  psFlash('UPDATED');
+  if (area !== 'sync' || !changes || !changes.pmeta || !changes.pmeta.newValue) return;
+  if (changes.pmeta.newValue.rev !== _psRev) psReconcile();
 }
 
 function psWatch() {
@@ -1719,23 +1746,34 @@ function psWatch() {
   try { api.storage.onChanged.addListener(psRemote); } catch (e) {}
 }
 
-/* On open, whichever side is newer wins. Ties do nothing. */
+/* What runs without a button: on open, after a change here, and after one
+   elsewhere. It takes what the profile has gained since psBase(), lays this
+   machine's own changes over it, and writes only when such a change is left, so
+   two machines never trade writes. */
 function psReconcile() {
   if (!S.profileSync || !psAvailable()) return;
   psGet(function (all) {
     if (all === null) return;   /* a failed read must not be mistaken for empty storage */
-    var got = psUnpack(all);
-    if (!got) { if (!all.pmeta) psPush(false); return; }   /* damaged is not empty */
-    var remote = got.meta.at || 0;
-    if (remote > (S.profileAt || 0)) {
-      _psRev = got.meta.rev;
-      S.profileAt = remote;
-      psQuiet(function () { applyConfig(got.cfg); });
-    } else if (remote < (S.profileAt || 0)) {
-      psPush(false);
-    } else {
-      _psRev = got.meta.rev;
+    if (!catchUp()) { psQueue(); return; }
+    if (!S.profileSync) return;   /* another tab has turned it off */
+    var got = psUnpack(all), base = psBase();
+    if (!got) {
+      /* Nothing stored yet, or a setup with parts missing. That one is damaged or
+         still arriving, so it is written over only where it was known whole. */
+      if (all.pmeta ? all.pmeta.at === S.profileAt : !all.p0) psWrite(all);
+      return;
     }
+    var mine = tidy(exportable(), exportable()), theirs = tidy(got.cfg, mine);
+    /* without a base, the newer side wins as a whole */
+    base = base ? tidy(base, mine) : got.meta.at > S.profileAt ? mine : theirs;
+    var next = takeOver(exportable(), base, theirs), checked = tidy(next, next);
+    if (!alike(checked, mine)) {
+      if (busy()) { psQueue(); return; }
+      psTake(next);
+      psFlash('UPDATED');
+    }
+    psNote(got.meta.at, got.cfg);
+    if (!alike(checked, theirs)) psWrite(all);
   });
 }
 
@@ -2899,12 +2937,16 @@ function renderTray() {
           if (!live) { psFlash('EXTENSION ONLY'); return; }
           var on = !S.profileSync;
           set({ profileSync: on });
-          if (on) psReconcile();
+          if (!on) return;
+          /* What changed while sync was off stayed here on purpose, so the newer
+             side wins as a whole. */
+          try { localStorage.removeItem(PS_KEY); } catch (e) {}
+          psReconcile();
         }, { f: 1 })
       ]),
       h('div', { c: 'row' }, [
-        btn('PUSH', function () { psPush(true); }, { f: 1 }),
-        btn('PULL', function () { psPull(true); }, { f: 1 })
+        btn('PUSH', psPush, { f: 1 }),
+        btn('PULL', psPull, { f: 1 })
       ]),
       note(_psMsg || psStamp())
     ];
@@ -2924,7 +2966,7 @@ function renderTray() {
     h('span', { c: 'reset', t: 'RESET DEFAULTS', btn: 1, on: { click: function () {
       if (!window.confirm('Reset every panel, link and setting to defaults?')) return;
       _leaving = true;   /* nothing saves again before the reload */
-      try { [LS_KEY, IMG_KEY, WX_KEY, Q_KEY].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
+      try { [LS_KEY, IMG_KEY, WX_KEY, Q_KEY, PS_KEY].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
       /* Wait for the blob store to clear, but never let a hung open leave
          the confirmed reset unfinished. */
       var done = false;
