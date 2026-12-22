@@ -317,6 +317,20 @@ test('an import gives each panel a plain id of its own', async () => {
   assert.deepEqual(cats().map((c) => c.name), ['first', 'two', 'three', 'four', 'five']);
 });
 
+test('a file with no usable setting is not a config file', async () => {
+  const tab = await new Browser().open();
+  tab.press('Config');
+  const before = copy(tab.peek('exportable')());
+  for (const file of [{}, { name: 'x', version: '1.0.0', scripts: {} }, { theme: 'dark', cats: [], unit: 'K', bands: { morning: '5' } }]) {
+    await tab.importFile(file);
+    assert.equal(tab.peek('S').cfgMsg, 'NOT A CONFIG FILE', JSON.stringify(file));
+    assert.deepEqual(copy(tab.peek('exportable')()), before);
+  }
+  await tab.importFile({ name: 'x', city: 'OSLO', unit: 'K' });
+  assert.equal(tab.peek('S').cfgMsg, 'LOADED');
+  assert.deepEqual(copy(tab.peek('exportable')()), { ...before, city: 'OSLO' });
+});
+
 /* ------------------------------------------------------------------ *
  * gist sync
  * ------------------------------------------------------------------ */

@@ -1134,6 +1134,12 @@ function shaped(d, v, cur) {
   return out;
 }
 
+/* True when a payload value holds something shaped() would take */
+function fits(d, v) {
+  if (d === null || typeof d !== 'object') return typeof v === typeof d;
+  return !!v && typeof v === 'object' && Object.keys(d).some(function (k) { return fits(d[k], v[k]); });
+}
+
 /* shaped() checks type only, so an enumerated setting is also held to its
    allowed values. A value outside the list keeps the current one. */
 function ids(list) { return list.map(function (o) { return o.id; }); }
@@ -1143,12 +1149,13 @@ var ENUMS = {
   quoteSource: ids(QSOURCES), imgSched: ids(SCHED), quoteSched: ids(SCHED)
 };
 
-/* What a payload would set, without touching S. engine is checked last,
-   against the engines on offer once the payload's own template is in. */
+/* What a payload would set, without touching S. A value of the wrong type is
+   left out. engine is checked last, against the engines on offer once the
+   payload's own template is in. */
 function configPlan(o) {
   var base = defaults(), next = {};
   Object.keys(exportable()).forEach(function (k) {
-    if (k === 'cats' || o[k] === undefined) return;
+    if (k === 'cats' || !fits(base[k], o[k])) return;
     var v = shaped(base[k], o[k], S[k]);
     if (ENUMS[k] && ENUMS[k].indexOf(v) < 0) return;
     next[k] = v;
@@ -1226,7 +1233,9 @@ function cfgImportFile(file) {
     try {
       var o = JSON.parse(r.result);
       if (!o || typeof o !== 'object' || Array.isArray(o)) throw 0;
-      var asks = importAsks(configPlan(o));
+      var next = configPlan(o);
+      if (!Object.keys(next).length && !sanitizeCats(o.cats)) throw 0;   /* nothing in it to use */
+      var asks = importAsks(next);
       /* Cancel keeps the guarded settings as they are and imports the rest. */
       applyConfig(o, asks.length && !window.confirm('This config file changes:\n\n- ' +
         asks.join('\n- ') + '\n\nApply these changes? Cancel imports the rest of the file without them.')
