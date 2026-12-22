@@ -429,7 +429,9 @@ function idbTx(mode, run, done) {
     catch (e) { return done(false, null); }
     var out = run(tx.objectStore(IDB_STORE));
     tx.oncomplete = function () { done(true, out); };
-    tx.onerror = tx.onabort = function () { done(false, tx.error); };
+    /* A failed request fires error and then abort. Abort alone comes once for
+       every failure, and tx.error holds the cause by then. */
+    tx.onabort = function () { done(false, tx.error); };
   });
 }
 

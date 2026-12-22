@@ -70,11 +70,49 @@ class Node {
   focus() { if (this.page.focused !== this) { this.page.blur(); this.page.focused = this; } }
 }
 
+/* IndexedDB with one store. A put that refusePut() picks fails as in a browser:
+   the transaction hears the request's error first and its own abort second, and
+   tx.error holds the cause only then. */
+function idb(b) {
+  function transaction() {
+    const tx = { error: null }, work = [];
+    let refused = false;
+    const ask = (run) => { const r = {}; work.push(() => run(r)); return r; };
+    tx.objectStore = () => ({
+      put: (blob, id) => ask(() => { refused = b.refusePut(blob); if (!refused) b.blobs.set(id, blob); }),
+      delete: (id) => ask(() => b.blobs.delete(id)),
+      clear: () => ask(() => b.blobs.clear()),
+      openCursor: () => ask((r) => {
+        const rows = [...b.blobs];
+        const step = () => {
+          const row = rows.shift();
+          r.result = row ? { key: row[0], value: row[1], continue: step } : null;
+          r.onsuccess();
+        };
+        step();
+      })
+    });
+    queueMicrotask(() => {
+      work.forEach((run) => run());
+      if (!refused) { tx.oncomplete(); return; }
+      if (tx.onerror) tx.onerror();
+      tx.error = { name: 'QuotaExceededError' };
+      tx.onabort();
+    });
+    return tx;
+  }
+  return { open() {
+    const req = { result: { transaction } };
+    queueMicrotask(() => req.onsuccess());
+    return req;
+  } };
+}
+
 class Browser {
   constructor(opt) {
     Object.assign(this, {
-      store: new Map(), tabs: [], timers: [], now: new Date(2026, 11, 22, 12).getTime(), protocol: 'https:',
-      fetch: () => new Promise(() => {}), confirm: () => true
+      store: new Map(), blobs: new Map(), tabs: [], timers: [], now: new Date(2026, 11, 22, 12).getTime(),
+      protocol: 'https:', fetch: () => new Promise(() => {}), confirm: () => true, refusePut: () => false
     }, opt);
   }
   json(key) { return JSON.parse(this.store.has(key) ? this.store.get(key) : 'null'); }
@@ -122,6 +160,12 @@ class Tab {
   press(name) { const n = this.button(name); assert.ok(n, 'no button ' + name); this.blur(); n.fire('click'); }
   field(key) { return this.body.querySelector('[data-k="' + key + '"]'); }
   type(key, value) { const n = this.field(key); n.focus(); n.value = value; n.fire('input'); }
+  async addImages(...names) {
+    const n = this.body.all().find((x) => x.getAttribute('accept') === 'image/*');
+    n.files = names.map((name) => new File(['x'], name, { type: 'image/png' }));
+    n.fire('change');
+    await settle();
+  }
   read(className) { return this.body.all().find((n) => n.className === className).textContent; }
 
   run() {
@@ -148,6 +192,7 @@ class Tab {
         setItem: (k, v) => { if (b.store.get(k) !== v) { b.store.set(k, v); tell(k, v); } },
         removeItem: (k) => { if (b.store.delete(k)) tell(k, null); }
       },
+      indexedDB: idb(b),
       document: {
         readyState: 'complete', head: tab.head, body: tab.body, addEventListener: listen,
         get activeElement() { return tab.active; },
@@ -194,3 +239,20 @@ test('DAY and WEEK turn at local midnight, and a week starts on Monday', async (
   }
 });
 
+/* ------------------------------------------------------------------ *
+ * images
+ * ------------------------------------------------------------------ */
+test('an image the store refuses costs no other image of the same drop', async () => {
+  const b = new Browser({ refusePut: (file) => file.name === 'big.gif' });
+  const tab = await b.open();
+  await tab.addImages('big.gif', 'one.png', 'two.png');
+  assert.equal(b.blobs.size, 2);
+  assert.deepEqual(copy(tab.peek('S').imgs).map((im) => im.id), [...b.blobs.keys()]);
+  assert.equal(tab.read('img-meta'), 'STORAGE FULL');
+});
+
+test('a refused image reads STORAGE FULL', async () => {
+  const tab = await new Browser({ refusePut: () => true }).open();
+  await tab.addImages('big.gif');
+  assert.equal(tab.read('img-meta'), 'STORAGE FULL');
+});
