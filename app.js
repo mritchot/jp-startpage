@@ -75,6 +75,7 @@ var WMO = {
 
 /* fallback values, shown until a live fetch lands */
 var WX  = { c: 26, hi: 29, lo: 21, cond: 'CLEAR', kana: '晴' };
+var NO_WX = { c: '—', hi: '—', lo: '—', cond: '—', kana: '—' };
 
 /* ------------------------------------------------------------------ *
  * state
@@ -767,6 +768,10 @@ function pullQuotes() {
  * weather — Open-Meteo, no key required; static values stand in on failure
  * ------------------------------------------------------------------ */
 var _wxKey = null, _wxSeq = 0, WX_LABEL = '';
+/* The key of the place whose forecast is on screen. MANUAL prints the city from
+   the settings, so paint() shows dashes while the two differ. */
+var _wxFor = null;
+function wxKey() { return S.geoMode === 'manual' ? 'city:' + (S.city || '').trim().toUpperCase() : S.geoMode; }
 var GEOMODES = [
   { id: 'manual',  label: 'MANUAL'  },
   { id: 'approx',  label: 'APPROX'  },
@@ -941,7 +946,7 @@ function forecastAt(lat, lon, label, key, seq) {
         lo: Math.round(f.daily.temperature_2m_min[0]),
         cond: code[0], kana: code[1]
       };
-      WX = wx;
+      WX = wx; _wxFor = key;
       WX_LABEL = label || tzLabel(f.timezone) || WX_LABEL;
       try {
         localStorage.setItem(WX_KEY, JSON.stringify({ key: key, at: Date.now(), wx: WX, label: WX_LABEL }));
@@ -961,7 +966,7 @@ function forecastAt(lat, lon, label, key, seq) {
 function fetchWeather(force, fresh) {
   var mode = S.geoMode || 'manual';
   var city = (S.city || '').trim();
-  var key = mode === 'manual' ? 'city:' + city.toUpperCase() : mode;
+  var key = wxKey();
   if (!force && _wxKey === key) return;
   _wxKey = key;
   var seq = ++_wxSeq;   /* every APPROX lookup shares one key; this marks the newest fetch */
@@ -973,7 +978,7 @@ function fetchWeather(force, fresh) {
   try {
     var c = JSON.parse(localStorage.getItem(WX_KEY) || 'null');
     if (c && c.key === key && Date.now() - c.at < (fresh ? 1500000 : 1800000)) {
-      WX = c.wx; if (c.label) WX_LABEL = c.label;
+      WX = c.wx; _wxFor = key; if (c.label) WX_LABEL = c.label;
       paint();
       /* The location readout is built from WX_LABEL. MANUAL has no readout,
          only the city field, which a rebuild would recreate mid-edit. */
@@ -1052,10 +1057,14 @@ function fetchWeather(force, fresh) {
 
   if (!city) return;
   fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=' + encodeURIComponent(city))
-    .then(function (r) { return r.json(); })
+    .then(function (r) { if (!r.ok) throw 0; return r.json(); })
     .then(function (g) {
       var p = g && g.results && g.results[0];
-      if (!p) throw 0;
+      if (!p) {
+        /* No such city, so not even the built-in values stand in for it. */
+        if (seq === _wxSeq) { _wxFor = null; paint(); }
+        return;
+      }
       return forecastAt(p.latitude, p.longitude, city.toUpperCase(), key, seq);
     })
     .catch(quiet);
@@ -1955,7 +1964,8 @@ function paint() {
   D.quoteA.textContent = q.author ? '— ' + q.author : '';
   D.quoteA.style.display = q.author ? '' : 'none';
 
-  var conv = function (v) { return S.unit === 'C' ? v : Math.round(v * 9 / 5 + 32); };
+  var wx = S.geoMode === 'manual' && _wxFor !== wxKey() ? NO_WX : WX;
+  var conv = function (v) { return S.unit === 'C' || wx === NO_WX ? v : Math.round(v * 9 / 5 + 32); };
   D.wxCity.textContent = ((S.geoMode === 'manual' ? S.city : (WX_LABEL || S.city)) || '—') + ' · 天気';
   var ask = wxAsks();
   if (ask !== D.wxCity.hasAttribute('role')) {   /* attributes change only when the state does */
@@ -1963,9 +1973,9 @@ function paint() {
     else { D.wxCity.removeAttribute('role'); D.wxCity.removeAttribute('tabindex'); }
     D.wxCity.style.cursor = ask ? 'pointer' : '';
   }
-  D.wxTemp.textContent = conv(WX.c) + '°';
-  D.wxCond.textContent = WX.cond + ' ' + WX.kana;
-  D.wxHilo.textContent = 'H ' + conv(WX.hi) + '° / L ' + conv(WX.lo) + '°';
+  D.wxTemp.textContent = conv(wx.c) + '°';
+  D.wxCond.textContent = wx.cond + ' ' + wx.kana;
+  D.wxHilo.textContent = 'H ' + conv(wx.hi) + '° / L ' + conv(wx.lo) + '°';
 
   var g = effGreeting();
   D.greetT.textContent = g;
@@ -2765,6 +2775,7 @@ function boot() {
   if (qDue) S.quoteAt = qNow;
   if (qAdv || qDue) persist();
 
+  _wxFor = wxKey();   /* the built-in values stand in for the place the page opens with */
   render();
   applyTheme();
   loadImages();

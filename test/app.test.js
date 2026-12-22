@@ -398,6 +398,43 @@ test('a quote PULL has limits on size, count, length, and time', async () => {
 });
 
 /* ------------------------------------------------------------------ *
+ * weather
+ * ------------------------------------------------------------------ */
+test('a city shows its own forecast or dashes', async () => {
+  const b = new Browser({ fetch: weather({ TOKYO: 7, OSLO: 3 }) }), tab = await b.open();
+  const line = (t) => ['wx-city', 'wx-temp', 'wx-cond', 'wx-hilo'].map((c) => t.read(c)).join(' | ');
+  const pick = async (city) => { tab.type('city', city); await b.wait(2000); };
+  assert.equal(line(tab), 'TOKYO · 天気 | 7° | SNOW 雪 | H 9° / L 5°');
+  tab.press('Config');
+
+  tab.type('city', 'LONDN');
+  assert.equal(line(tab), 'LONDN · 天気 | —° | — — | H —° / L —°');
+  await b.wait(2000);
+  tab.press('°C');
+  assert.equal(line(tab), 'LONDN · 天気 | —° | — — | H —° / L —°');
+  tab.press('°F');
+  assert.equal(line(await b.open()), 'LONDN · 天気 | —° | — — | H —° / L —°');
+
+  await pick('OSLO');
+  assert.equal(line(tab), 'OSLO · 天気 | 3° | SNOW 雪 | H 5° / L 1°');
+  b.fetch = () => Promise.reject(new TypeError('offline'));
+  await pick('PARIS');
+  assert.equal(line(tab), 'PARIS · 天気 | —° | — — | H —° / L —°');
+  await pick('OSLO');
+  assert.equal(line(tab), 'OSLO · 天気 | 3° | SNOW 雪 | H 5° / L 1°');
+});
+
+test('offline, the built-in values stand in for the city the page opens with', async () => {
+  const b = new Browser({ fetch: () => Promise.reject(new TypeError('offline')) }), tab = await b.open();
+  assert.equal(tab.read('wx-temp'), '26°');
+  tab.press('Config');
+  tab.type('city', 'OSLO');
+  await b.wait(2000);
+  assert.equal(tab.read('wx-temp'), '—°');
+  assert.equal((await b.open()).read('wx-temp'), '26°');
+});
+
+/* ------------------------------------------------------------------ *
  * import
  * ------------------------------------------------------------------ */
 test('an import gives each panel a plain id of its own', async () => {
