@@ -344,6 +344,7 @@ function takeSettings(next) {
   Object.assign(S, next);
   S.imgIdx = Math.max(0, Math.min(S.imgIdx, S.imgs.length - 1));
   if (S.cats !== cats) {
+    holdIcons(cats);
     settleCats();
     /* the open link row stays open, wherever its link is now; the address may be as typed */
     if (row) row = linkKey(Object.assign({}, row, { url: safeUrl(row.url) }));
@@ -354,6 +355,15 @@ function takeSettings(next) {
   /* By then the other tab has cached the forecast it fetched for the change. */
   clearTimeout(_wxDebounce);
   _wxDebounce = setTimeout(function () { fetchWeather(); }, 3000);
+}
+
+/* An address that came from another tab or machine may be half-typed there, so
+   it gets no icon here until a panel is opened or closed. */
+var _heldUrls = new Set();
+function holdIcons(before) {
+  var known = new Set();
+  before.forEach(function (c) { c.links.forEach(function (l) { known.add(safeUrl(l.url)); }); });
+  S.cats.forEach(function (c) { c.links.forEach(function (l) { if (!known.has(l.url)) _heldUrls.add(l.url); }); });
 }
 
 function exportable() {
@@ -2314,6 +2324,7 @@ function renderPanels() {
   /* while a drag is live, move the existing nodes instead of rebuilding —
      destroying the dragged element would abort the drag operation */
   if (_dragC != null && D.panels.children.length === S.cats.length) { reflowPanels(); return; }
+  if (S.openId !== _shownOpen) _heldUrls.clear();
   var focus = snapFocus(D.panels);
   clear(D.panels);
   D.panels.appendChild(frag(S.cats.map(buildCat)));
@@ -2368,7 +2379,7 @@ function buildCat(c) {
     kids.push(h('div', { c: 'pane' }, c.links.map(function (l, i) {
       var lm = mark(l);
       /* the row open in the tray holds a half-typed URL; its icon waits for the close */
-      var icon = (c.id === S.editCatId && i === S.editLinkIdx) ? '' : faviconFor(l.url);
+      var icon = (c.id === S.editCatId && i === S.editLinkIdx) || _heldUrls.has(l.url) ? '' : faviconFor(l.url);
       return h('a', { c: 'lnk', a: { href: safeUrl(l.url), rel: 'noreferrer', 'data-k': c.id + '/' + i } }, [
         icon ? h('img', { a: { src: icon, alt: '' } }) : null,
         h('span', {}, [

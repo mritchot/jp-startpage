@@ -1161,6 +1161,31 @@ test('a weather mode that comes from an import or another machine drops the old 
   }
 });
 
+test('an address typed in one tab gets its icon in another once the panel is opened again', async () => {
+  const b = new Browser(), a = await b.open(), c = await b.open();
+  const icons = (t) => t.body.all().map((n) => (String(n.getAttribute('src')).match(/favicons\?.*domain=(.+)/) || [])[1]).filter(Boolean);
+  a.press('Config');
+  a.press('FAVICONS OFF');
+  await settle();
+  c.press('workspace');
+  const others = icons(c).slice(1);
+  assert.equal(others.length, 4);
+  a.press('Edit gmail');
+  for (const typed of ['https://payroll.ac', 'https://payroll.acme.in', 'https://payroll.acme.internal']) {
+    a.type('el-u', typed);
+    await b.wait(20000);
+    assert.equal(c.peek('S').cats[0].links[0].url, typed);
+    assert.deepEqual(icons(c), others);
+  }
+  a.type('el-u', 'https://payroll.acme.com');
+  a.press('Done editing');
+  await b.wait(60000);
+  assert.deepEqual(icons(c), others);
+  c.press('workspace');
+  c.press('workspace');
+  assert.deepEqual(icons(c), ['payroll.acme.com', ...others]);
+});
+
 /* ------------------------------------------------------------------ *
  * gist sync
  * ------------------------------------------------------------------ */
