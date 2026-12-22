@@ -1116,6 +1116,11 @@ test('an import gives each panel a plain id of its own', async () => {
   cats().forEach((c) => { assert.match(c.id, /^[\w-]+$/); tab.press(c.name); });   /* opening one looks it up by id */
   tab.type('catname', 'first');
   assert.deepEqual(cats().map((c) => c.name), ['first', 'two', 'three', 'four', 'five']);
+
+  /* many panels with one id stay quick to read and small to store */
+  await tab.importFile({ cats: Array.from({ length: 300 }, () => ({ id: 'q' })) });
+  assert.equal(new Set(cats().map((c) => c.id)).size, 300);
+  assert.ok(cats().every((c) => c.id.length < 8));
 });
 
 test('the question about a search engine shows the end of a long host name', async () => {
