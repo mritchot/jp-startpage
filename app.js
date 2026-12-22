@@ -1506,23 +1506,30 @@ function syncErr(status) {
   return 'FAILED';
 }
 
+/* True from PUSH until GitHub answers. The first push creates the gist, and its
+   id comes only with the answer, so a second one would create another. */
+var _syncPushing = false;
+
 function syncPush() {
+  if (_syncPushing) return;
   if (!String(S.gistToken || '').trim()) { syncFlash('NO TOKEN'); return; }
   var id = String(S.gistId || '').trim();
   var body = { description: 'jp-startpage config', files: {} };
   body.files[SYNC_FILE] = { content: JSON.stringify(exportable(), null, 1) };
   if (!id) body.public = false;          /* secret gist on first push */
+  _syncPushing = true;
   syncFlash('···', false);
   fetch(id ? 'https://api.github.com/gists/' + id : 'https://api.github.com/gists',
         { method: id ? 'PATCH' : 'POST', headers: gistHeaders(), body: JSON.stringify(body) })
     .then(function (r) { if (!r.ok) throw r.status; return r.json(); })
     .then(function (j) {
+      _syncPushing = false;
       S.gistId = j.id || id;
       S.syncAt = Date.now();
       persist();
       syncFlash('PUSHED');
     })
-    .catch(function (e) { syncFlash(syncErr(e)); });
+    .catch(function (e) { _syncPushing = false; syncFlash(syncErr(e)); });
 }
 
 function syncPull() {

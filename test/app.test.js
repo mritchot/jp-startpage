@@ -256,3 +256,28 @@ test('a refused image reads STORAGE FULL', async () => {
   await tab.addImages('big.gif');
   assert.equal(tab.read('img-meta'), 'STORAGE FULL');
 });
+
+/* ------------------------------------------------------------------ *
+ * gist sync
+ * ------------------------------------------------------------------ */
+test('PUSH pressed again before GitHub answers makes no second gist', async () => {
+  const sent = [], answers = [];
+  const b = new Browser({ fetch: (url, opt) => new Promise((answer) => {
+    if (url.startsWith('https://api.github.com/')) { sent.push(opt.method); answers.push(answer); }
+  }) });
+  const tab = await b.open();
+  tab.press('Config');
+  tab.press('GIST');
+  tab.type('gtoken', 'made-up');
+  tab.press('PUSH');
+  tab.press('PUSH');
+  assert.deepEqual(sent, ['POST']);
+
+  answers[0](new Response('', { status: 500 }));   /* a failure frees the button too */
+  await settle();
+  tab.press('PUSH');
+  answers[1](new Response('{"id":"abc123"}'));
+  await settle();
+  tab.press('PUSH');
+  assert.deepEqual(sent, ['POST', 'POST', 'PATCH']);
+});
