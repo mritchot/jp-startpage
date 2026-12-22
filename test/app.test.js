@@ -64,12 +64,12 @@ class Node {
   getContext() { return { fillRect() {} }; }
   toDataURL() { return 'data:,'; }
   setSelectionRange() {}
-  fire(type) {
-    const e = { type, target: this, currentTarget: this, preventDefault() {}, stopPropagation() {} };
+  fire(type, init) {
+    const e = { type, target: this, currentTarget: this, preventDefault() {}, stopPropagation() {}, ...init };
     for (let n = this; n; n = n.parentNode) (n.on[type] || []).slice().forEach((fn) => fn.call(n, e));
     this.page.emit(type, e);
   }
-  focus() { if (this.page.focused !== this) { this.page.blur(); this.page.focused = this; } }
+  focus() { if (this.page.focused !== this) { this.page.blur(this); this.page.focused = this; } }
 }
 
 /* IndexedDB with one store. A put that refusePut() picks fails as in a browser:
@@ -190,7 +190,7 @@ class Tab {
     this.root = this.body.appendChild(new Node(this, 'div'));
   }
   emit(type, e) { (this.on[type] || []).slice().forEach((fn) => fn(e || { type })); }
-  blur() { const was = this.active; this.focused = null; if (was !== this.body) was.fire('focusout'); }
+  blur(to) { const was = this.active; this.focused = null; if (was !== this.body) was.fire('focusout', { relatedTarget: to }); }
   get active() { return this.focused && this.body.contains(this.focused) ? this.focused : this.body; }
 
   /* what a user does: press a button by its label, type into a field by its data-k */
@@ -199,6 +199,15 @@ class Tab {
       (n.getAttribute('aria-label') === name || n.textContent === name));
   }
   press(name) { const n = this.button(name); assert.ok(n, 'no button ' + name); this.blur(); n.fire('click'); }
+  /* the mouse button goes down on n, and 80 ms later it is up. No click comes if n is gone by then. */
+  async mouse(n) {
+    n.fire('mousedown', { button: 0 });
+    n.focus();
+    await this.browser.wait(80);
+    n.fire('mouseup');
+    if (n.isConnected) n.fire('click');
+    await this.browser.wait(0);
+  }
   field(key) { return this.body.querySelector('[data-k="' + key + '"]'); }
   type(key, value) { const n = this.field(key); n.focus(); n.value = value; n.fire('input'); }
   async pick(accept, files) {
@@ -508,6 +517,77 @@ test('a stored record is checked before use', async () => {
       if (t !== tab) b.close(t);
     }
   }
+});
+
+/* ------------------------------------------------------------------ *
+ * tray
+ * ------------------------------------------------------------------ */
+test('the first click on a tray button counts while a field has the focus', async () => {
+  const b = new Browser(), tab = await b.open(), links = () => names(b.json(LS).cats[0].links);
+  tab.press('Config');
+  tab.press('Edit calendar');
+  tab.type('el-l', 'diary');
+  tab.type('nl', 'extra');
+  await tab.mouse(tab.button('ADD'));
+  assert.equal(links(), 'gmail diary drive notion linear extra');
+
+  tab.type('el-l', 'agenda');   /* a drag of another row starts the same way */
+  const row = tab.button('Edit notion').parentNode;
+  row.fire('mousedown', { button: 0 });
+  tab.blur();
+  await b.wait(80);
+  row.fire('dragstart', { clientY: 100, dataTransfer: { setData() {} } });
+  row.fire('dragover', { clientY: -1 });
+  assert.equal(links(), 'notion gmail agenda drive linear extra');
+  await b.wait(300);
+  row.fire('dragover', { clientY: 5 });
+  row.fire('dragend');
+  assert.equal(links(), 'gmail agenda drive linear extra notion');
+});
+
+test('a dropdown pressed from a field stays, and lists the name just typed', async () => {
+  const b = new Browser(), tab = await b.open();
+  tab.press('Config');
+  tab.type('catname', 'renamed');
+  const list = tab.field('catsel');
+  await tab.mouse(list);
+  assert.ok(tab.field('catsel') === list);
+  assert.equal(list.children[0].textContent, 'renamed');
+});
+
+test('a press that ends without a mouseup holds the tray no longer than that', async () => {
+  const b = new Browser(), tab = await b.open(), move = (buttons) => { tab.emit('mousemove', { type: 'mousemove', buttons }); return b.wait(0); };
+  tab.press('Config');
+  tab.button('GRID ON').fire('mousedown', { button: 0 });
+  tab.press('24H');
+  await move(1);
+  assert.ok(tab.button('24H'));
+  await move(0);
+  assert.ok(tab.button('12H'));
+});
+
+test('a press removes the link it lands on while another tab changes the list', async () => {
+  const b = new Browser(), tab = await b.open(), c = await b.open();
+  [tab, c].forEach((t) => t.press('Config'));
+  const x = tab.button('Remove drive');
+  x.fire('mousedown', { button: 0 });
+  c.press('Remove gmail');
+  await settle();
+  x.fire('mouseup');
+  x.fire('click');
+  assert.equal(names(b.json(LS).cats[0].links), 'calendar notion linear');
+});
+
+test('one rebuild follows when the focus moves from field to field', async () => {
+  const b = new Browser(), tab = await b.open(), host = tab.peek('D').trayHost, remove = host.removeChild;
+  host.removeChild = (n) => { tab.blur(); return remove.call(host, n); };   /* Chromium sends focusout for a field it removes */
+  const due = () => b.timers.filter((t) => t.at === b.now);
+  tab.press('Config');
+  tab.type('greeting', 'one');
+  tab.type('tabtitle', 'two');
+  b.timers.splice(b.timers.indexOf(due()[0]), 1)[0].fn();
+  assert.deepEqual(due(), []);
+  assert.equal(tab.active, tab.field('tabtitle'));
 });
 
 /* ------------------------------------------------------------------ *

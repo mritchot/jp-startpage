@@ -307,12 +307,11 @@ function takeOver(out, base, theirs) {
 /* This tab's settings, with what another tab has changed since _seen */
 function withStored(text) { return takeOver(record(), parseRecord(_seen), parseRecord(text)); }
 
+function isField(el) { return /^(INPUT|TEXTAREA|SELECT)$/.test((el && el.tagName) || ''); }
+
 /* A redraw takes the cursor out of a field, closes an open list, and ends a
-   live drag. */
-function busy() {
-  var a = document.activeElement;
-  return /^(INPUT|TEXTAREA|SELECT)$/.test((a && a.tagName) || '') || _dragC != null || _dragL != null;
-}
+   live drag or a press. */
+function busy() { return isField(document.activeElement) || _dragC != null || _dragL != null || _pressed; }
 
 /* Takes over what another tab has stored, now or as soon as this tab is not
    busy. It never writes, so two tabs cannot answer each other. Returns true
@@ -2142,12 +2141,28 @@ function buildShell() {
   D.trayHost.addEventListener('compositionstart', function () { _composing = true; });
   D.trayHost.addEventListener('compositionend', function () { _composing = false; renderTray(); });
   /* Field edits skip the tray rebuild for speed; reconcile the derived readouts
-     once focus leaves a text field. Deferred so focus settles first — if it
-     moved to another field, renderTray's snapFocus/restoreFocus carry it over. */
+     once focus leaves a field. Deferred so focus settles first — if it moved to
+     another field, renderTray's snapFocus/restoreFocus carry it over. A dropdown
+     may be opening its list, which a rebuild would close, so it only gets a
+     current list, and the rebuild waits until focus leaves it. Chromium also sends
+     this event for a field that a rebuild removes. D.tray is null then. */
   D.trayHost.addEventListener('focusout', function (e) {
-    var tag = e.target && e.target.tagName;
-    if (tag !== 'INPUT' && tag !== 'TEXTAREA') return;
+    if (!D.tray || !isField(e.target)) return;
+    var to = e.relatedTarget;
+    if (to && to.tagName === 'SELECT') { fillList(to); return; }
     setTimeout(function () { if (S.trayOpen && !_composing) renderTray(); }, 0);
+  });
+  D.trayHost.addEventListener('mousedown', function (e) {
+    _pressed = e.button === 0 && e.target.tagName !== 'SELECT';
+  });
+  /* A drag or a menu can take the place of the mouseup, so a mouse that moves
+     with no button down ends the press as well. */
+  ['mouseup', 'dragstart', 'contextmenu', 'mousemove'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      if (type === 'mousemove' && e.buttons) return;
+      _pressed = false;
+      if (_due) setTimeout(function () { if (_due) renderTray(); }, 0);   /* the click comes first */
+    }, true);
   });
 
   D.root.appendChild(frag([D.rail, D.quote, D.wx, D.cmd, D.cfgBtn, D.trayHost, D.vig, D.grid]));
@@ -2501,6 +2516,8 @@ function patchLink(i, o) {
   editCatField({ links: (editCat().links || []).map(function (x, j) {
     return j === i ? Object.assign({}, x, o) : x;
   }) });
+  /* a drag of another row finds this one by its data-lid */
+  D.linksBox.children[i].setAttribute('data-lid', linkKey(editCat().links[i]));
 }
 /* The key field carries the live duplicate warning, so it takes the full render
    path — a single-character field, so the rebuild is imperceptible. Label and
@@ -2603,17 +2620,33 @@ function buildLinkRow(l, i, dupe) {
    that node down mid-compose drops the pre-edit, so the rebuild waits. */
 var _composing = false;
 
+/* True while the mouse button is down in the tray. A click comes only if what
+   was pressed is still there at the release, so the rebuild waits until then.
+   _due is true while one waits. */
+var _pressed = false, _due = false;
+
+/* Lists the panels or the engines in their dropdown */
+function fillList(sel) {
+  var panels = sel.getAttribute('data-k') === 'catsel';
+  var list = panels ? S.cats : engineList(), on = panels ? S.editCatId : S.engine;
+  clear(sel);
+  list.forEach(function (o) { sel.appendChild(h('option', { t: o.name, a: { value: o.id } })); });
+  sel.value = ids(list).indexOf(on) < 0 ? list[0].id : on;
+}
+
 function renderTray() {
   if (S.trayOpen && _dragL != null && D.tray && D.linksBox) { reflowLinks(); return; }
   /* Hold the rebuild while an IME composition is live in the tray. paint() and
      renderPanels() still run each keystroke, so the greeting preview stays
      current; compositionend fires one rebuild to reconcile. */
   if (_composing && S.trayOpen && D.tray) return;
+  if (_pressed && S.trayOpen && D.tray) { _due = true; return; }
+  _due = false;
   var focus = snapFocus();
   var scrolled = D.tray ? D.tray.scrollTop : 0;
-  clear(D.trayHost);
-  D.tray = null;
+  D.tray = null;   /* before the clear, which can send a focusout */
   D.linksBox = null;
+  clear(D.trayHost);
   if (!S.trayOpen) { _composing = false; return; }
 
   var ec = editCat();
@@ -2780,10 +2813,8 @@ function renderTray() {
       if (fixed) updateCat({ links: fixed });
       setState({ editCatId: e.target.value });
     }
-  } }, S.cats.map(function (c) {
-    return h('option', { t: c.name, a: { value: c.id } });
-  }));
-  catSel.value = S.editCatId;
+  } });
+  fillList(catSel);
 
   var linkDupe = dupeKeys(ec.links);
   D.linksBox = h('div', { s: 'display:flex;flex-direction:column;gap:3px;margin-top:2px' },
@@ -2822,7 +2853,7 @@ function renderTray() {
         var key = (S.nk || label[0]).toLowerCase();
         var url = safeUrl(S.nu);
         S.nl = ''; S.nk = ''; S.nu = '';
-        updateCat({ links: (ec.links || []).concat([{ label: label, key: key, url: url }]) });
+        updateCat({ links: (editCat().links || []).concat([{ label: label, key: key, url: url }]) });
       }, { s: 'width:44px;flex:none;padding:8px;font-size:10px;letter-spacing:0' })
     ])
   ]);
@@ -2874,9 +2905,8 @@ function renderTray() {
   /* 08 SEARCH */
   var engSel = h('select', { c: 'sel', a: { 'data-k': 'engsel' }, on: {
     change: function (e) { set({ engine: e.target.value }); }
-  } }, engineList().map(function (e) { return h('option', { t: e.name, a: { value: e.id } }); }));
-  engSel.value = engineList().some(function (e) { return e.id === S.engine; })
-    ? S.engine : engineList()[0].id;
+  } });
+  fillList(engSel);
   var s08 = sec(null, [
     head('08 SEARCH · 検索'),
     h('div', { c: 'row' }, [
