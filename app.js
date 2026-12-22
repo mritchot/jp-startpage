@@ -1848,9 +1848,10 @@ function syncErr(status) {
   return 'FAILED';
 }
 
-/* True from PUSH until GitHub answers. The first push creates the gist, and its
-   id comes only with the answer, so a second one would create another. */
-var _syncPushing = false;
+/* The PUSH that waits for GitHub, for 20 s at most. One that creates the gist runs on
+   after that, because its id comes only with the answer, and the next one would create
+   another. An id that comes so late holds until a newer PUSH brings its own. */
+var _syncPushing = null, _lateId = '';
 
 function syncPush() {
   if (_syncPushing) return;
@@ -1860,19 +1861,22 @@ function syncPush() {
   var body = { description: 'jp-startpage config', files: {} };
   body.files[SYNC_FILE] = { content: JSON.stringify(exportable(), null, 1) };
   if (!id) body.public = false;          /* secret gist on first push */
-  _syncPushing = true;
+  var push = _syncPushing = {}, ctl = new AbortController();
+  function done(msg) { if (_syncPushing === push) { _syncPushing = null; syncFlash(msg); } }
   syncFlash('···', false);
+  setTimeout(function () { if (id) ctl.abort(); done('FAILED'); }, 20000);
   fetch(id ? 'https://api.github.com/gists/' + id : 'https://api.github.com/gists',
-        { method: id ? 'PATCH' : 'POST', headers: gistHeaders(), body: JSON.stringify(body) })
+        { method: id ? 'PATCH' : 'POST', headers: gistHeaders(), body: JSON.stringify(body), signal: ctl.signal })
     .then(function (r) { if (!r.ok) throw r.status; return r.json(); })
     .then(function (j) {
-      _syncPushing = false;
-      S.gistId = j.id || id;
+      var late = _syncPushing !== push, now = String(S.gistId || '').trim();
+      if (!id && (!now || !late && now === _lateId)) { S.gistId = j.id; if (late) _lateId = j.id; }
       S.syncAt = Date.now();
       persist();
-      syncFlash('PUSHED');
+      if (!late) done('PUSHED');
+      else if (S.trayOpen) renderTray();
     })
-    .catch(function (e) { _syncPushing = false; syncFlash(syncErr(e)); });
+    .catch(function (e) { done(syncErr(e)); });
 }
 
 function syncPull() {

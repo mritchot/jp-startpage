@@ -1217,6 +1217,63 @@ test('PUSH pressed again before GitHub answers makes no second gist', async () =
   assert.deepEqual(sent, ['POST', 'POST', 'PATCH']);
 });
 
+test('a PUSH that gets no answer ends, and a late answer still counts', async () => {
+  const sent = [], answers = [];
+  const b = new Browser({ fetch: (url, opt) => new Promise((answer, fail) => {
+    if (!url.startsWith('https://api.github.com/')) return;
+    sent.push(opt.method);
+    answers.push(answer);
+    if (opt.signal) opt.signal.addEventListener('abort', () => fail(opt.signal.reason));
+  }) });
+  const tab = await b.open();
+  tab.press('Config');
+  tab.press('GIST');
+  tab.type('gtoken', 'made-up');
+  tab.press('PUSH');
+  await b.wait(20000);
+  assert.ok(tab.shows('FAILED'));
+  tab.press('PUSH');
+  assert.deepEqual(sent, ['POST', 'POST']);
+  await b.wait(20000);
+
+  answers[0](new Response('{"id":"abc123"}'));   /* the gist was made after all */
+  await settle();
+  tab.press('PUSH');
+  assert.deepEqual(sent, ['POST', 'POST', 'PATCH']);
+  answers[1](new Response('{"id":"def456"}'));
+  await settle();
+  assert.equal(b.json(LS).gistId, 'abc123');
+  assert.ok(!tab.shows('PUSHED'));
+});
+
+test('the newest PUSH says which gist is used', async () => {
+  const sent = [];
+  const b = new Browser({ fetch: (url, opt) => new Promise((answer, fail) => {
+    if (!url.startsWith('https://api.github.com/')) return;
+    opt.signal.addEventListener('abort', () => fail(opt.signal.reason));
+    sent.push({ signal: opt.signal, answer: (id) => { answer(Response.json({ id })); return settle(); } });
+  }) });
+  const tab = await b.open(), id = () => [b.json(LS).gistId, tab.field('gid').value];
+  tab.press('Config');
+  tab.press('GIST');
+  tab.type('gtoken', 'made-up');
+  tab.press('PUSH');
+  await b.wait(20000);
+  tab.press('PUSH');
+  await sent[0].answer('first');   /* this gist holds what the setup was then */
+  assert.deepEqual(id(), ['first', 'first']);
+  await sent[1].answer('second');
+  assert.deepEqual(id(), ['second', 'second']);
+
+  tab.press('PUSH');
+  await b.wait(20000);
+  assert.ok(sent[2].signal.aborted);   /* it could reach the gist after a newer one */
+  tab.press('PUSH');
+  tab.type('gid', '');
+  await sent[3].answer('second');
+  assert.deepEqual(id(), ['', '']);
+});
+
 /* a tab whose gist holds content, with everything filled in for a PULL */
 async function withGist(content, opt) {
   const b = new Browser({ fetch: async (url) => (url.startsWith('https://api.github.com/')
