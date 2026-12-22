@@ -1915,7 +1915,9 @@ function submitLine() {
  * keyboard
  * ------------------------------------------------------------------ */
 function handleKey(e) {
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  /* On a Mac, Option types characters such as @. Elsewhere Alt is for shortcuts. */
+  var option = e.altKey && typing() && e.key.length === 1 && /^Mac/.test(navigator.platform);
+  if (e.metaKey || e.ctrlKey || (e.altKey && !option)) return;
   if (isField(e.target)) {
     /* An Escape during a composition belongs to the input method. Safari sends
        it once the composition is over, with key code 229. */

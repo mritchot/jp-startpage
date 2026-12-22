@@ -155,7 +155,7 @@ class Browser {
   constructor(opt) {
     Object.assign(this, {
       store: new Map(), blobs: new Map(), tabs: [], timers: [], now: new Date(2026, 11, 22, 12).getTime(),
-      protocol: 'https:', fetch: () => new Promise(() => {}), confirm: () => true, refusePut: () => false
+      protocol: 'https:', platform: 'MacIntel', fetch: () => new Promise(() => {}), confirm: () => true, refusePut: () => false
     }, opt);
   }
   json(key) { return JSON.parse(this.store.has(key) ? this.store.get(key) : 'null'); }
@@ -242,7 +242,7 @@ class Tab {
       requestAnimationFrame: (fn) => timer(fn, 16), performance: { now: () => b.now },
       FileReader: class { readAsText(file) { file.text().then((text) => { this.result = text; this.onload(); }); } },
       innerWidth: 1400, innerHeight: 900, matchMedia: () => ({ matches: true, addEventListener() {} }),
-      addEventListener: listen, navigator: {},
+      addEventListener: listen, navigator: { platform: b.platform },
       location: { protocol: b.protocol, reload() { tab.reloads++; } },
       fetch: (url, opt) => b.fetch(url, opt || {}),
       confirm: (text) => { tab.asked.push(text); return b.confirm(text); },
@@ -687,6 +687,19 @@ test('a paste goes to the field with the focus, not to an unfinished search line
   tab.blur();
   paste();
   assert.deepEqual([S.line, taken], ['/made-up', true]);
+});
+
+test('characters typed with Option on a Mac reach the search line', async () => {
+  for (const [platform, line] of [['MacIntel', '/@łd÷'], ['Win32', '/']]) {
+    const tab = await new Browser({ platform }).open(), S = tab.peek('S');
+    tab.key('w', { altKey: true });   /* a hotkey takes no Option */
+    assert.equal(S.line, '');
+    tab.key('/');
+    for (const key of ['@', 'ł', 'd', '÷', 'Dead', 'Backspace', 'Enter', 'Escape']) tab.key(key, { altKey: true });
+    tab.key('@', { altKey: true, ctrlKey: true });
+    tab.key('@', { altKey: true, metaKey: true });
+    assert.equal(S.line, line);
+  }
 });
 
 test('the hotkey that a name shows is the one that works', async () => {
