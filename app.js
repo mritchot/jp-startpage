@@ -2356,7 +2356,7 @@ function buildCat(c) {
         h('span', { c: 'sl', t: m.sl }), m.post
       ]);
 
-  var tab = h('div', { c: 'box tab' + (isOpen ? ' on' : ''), btn: 1, al: c.name, a: { 'data-k': c.id }, on: { click: function () {
+  var tab = h('div', { c: 'box tab' + (isOpen ? ' on' : ''), btn: 1, al: c.name, a: { 'data-k': c.id, 'aria-expanded': String(isOpen) }, on: { click: function () {
     setState({ openId: S.openId === c.id ? null : c.id, line: '' });
   } } }, tabT);
 
@@ -2431,7 +2431,7 @@ function stp(label, fn, al) {
 }
 /* One of the options that a setting has */
 function choice(key, on, label, fn) {
-  return h('div', { c: 'opt' + (on ? ' on' : ''), t: label, btn: 1, a: { 'data-k': key }, on: { click: fn } });
+  return h('div', { c: 'opt' + (on ? ' on' : ''), t: label, btn: 1, a: { 'data-k': key, 'aria-pressed': String(on) }, on: { click: fn } });
 }
 function field(key, value, fn, opt) {
   opt = opt || {};
@@ -2439,7 +2439,7 @@ function field(key, value, fn, opt) {
   if (opt.on) Object.keys(opt.on).forEach(function (k) { on[k] = opt.on[k]; });
   var e = h('input', {
     c: 'in' + (opt.c ? ' ' + opt.c : ''), s: opt.s || null,
-    a: { 'data-k': key, maxlength: opt.max || null, placeholder: opt.ph || null },
+    a: { 'data-k': key, maxlength: opt.max || null, placeholder: opt.ph || null, 'aria-label': opt.al || null },
     on: on
   });
   e.value = value == null ? '' : value;
@@ -2465,7 +2465,7 @@ function colorControl(kind) {
     var on = S.theme[slot] === i;
     return h('div', {
       c: 'sw' + (on ? ' on' : ''), s: 'background:' + pr[mode],
-      btn: 1, al: (isAccent ? 'Accent ' : 'Ground ') + pr[mode], a: { 'data-k': kind + '-' + i },
+      btn: 1, al: (isAccent ? 'Accent ' : 'Ground ') + pr[mode], a: { 'data-k': kind + '-' + i, 'aria-pressed': String(on) },
       on: { click: function () { var o = {}; o[slot] = i; pick(o); } }
     });
   });
@@ -2588,7 +2588,7 @@ function buildLinkEdit(l, i, dupe) {
   } };
   var keyIn = field('el-k', l.key, function (e) {
     patchLinkKey(i, e.target.value.slice(0, 1).toLowerCase());
-  }, { c: 'tiny' + (dupe[hotkey(l)] ? ' bad' : ''), max: '1',
+  }, { c: 'tiny' + (dupe[hotkey(l)] ? ' bad' : ''), max: '1', al: 'Link hotkey',
        s: 'width:34px;flex:none;color:var(--accent);text-align:center;padding:8px 4px', on: commit });
   var labIn = field('el-l', l.label, function (e) {
     patchLink(i, { label: e.target.value });
@@ -2702,6 +2702,7 @@ function renderTray() {
   D.tray = null;   /* before the clear, which can send a focusout */
   D.linksBox = null;
   clear(D.trayHost);
+  D.cfgBtn.setAttribute('aria-expanded', String(S.trayOpen));
   if (!S.trayOpen) { _composing = false; return; }
 
   var ec = editCat();
@@ -2759,9 +2760,10 @@ function renderTray() {
       ['morning', 'afternoon', 'evening', 'night'].map(function (k) {
         var active = effGreeting() === S.greets[k];
         var col = active ? 'var(--accent)' : 'var(--dim)';
+        var name = k.charAt(0).toUpperCase() + k.slice(1);
         var hourIn = h('input', {
           c: 'hour', s: 'color:' + col,
-          a: { 'data-k': 'hr-' + k, maxlength: '2' },
+          a: { 'data-k': 'hr-' + k, maxlength: '2', 'aria-label': name + ' start hour' },
           on: { input: function (e) {
             var v = Math.max(0, Math.min(23, parseInt(e.target.value, 10) || 0));
             fieldEdit({ bands: Object.assign({}, S.bands, defineOne(k, v)) });
@@ -2773,13 +2775,13 @@ function renderTray() {
           h('span', { c: 'band', s: 'color:' + col, t: kana[k] }),
           field('gr-' + k, S.greets[k], function (e) {
             fieldEdit({ greets: Object.assign({}, S.greets, defineOne(k, e.target.value)) });
-          })
+          }, { al: name + ' greeting' })
         ]);
       })
     );
   } else {
     greetBody = field('greeting', S.greeting, function (e) { fieldEdit({ greeting: e.target.value }); },
-      { s: 'flex:none;width:100%;box-sizing:border-box' });
+      { al: 'Greeting', s: 'flex:none;width:100%;box-sizing:border-box' });
   }
   var s03 = sec(null, [
     head('03 GREETING · 挨拶'),
@@ -2803,7 +2805,7 @@ function renderTray() {
             fieldEdit({ city: e.target.value.toUpperCase() });
             clearTimeout(_wxDebounce);
             _wxDebounce = setTimeout(function () { fetchWeather(); }, 700);
-          }),
+          }, { al: 'City' }),
           unitBtn
         ])
       : h('div', { c: 'row' }, [
@@ -2852,7 +2854,7 @@ function renderTray() {
   ]);
 
   /* 06 PANELS */
-  var catSel = h('select', { c: 'sel', a: { 'data-k': 'catsel' }, on: {
+  var catSel = h('select', { c: 'sel', a: { 'data-k': 'catsel', 'aria-label': 'Panel' }, on: {
     change: function (e) {
       var fixed = normalizedLinks(S.editLinkIdx);
       S.editLinkIdx = null;
@@ -2883,15 +2885,15 @@ function renderTray() {
       }, { warn: 1, al: 'Delete panel', s: 'width:44px;flex:none;font-size:11px;letter-spacing:0' })
     ]),
     h('div', { c: 'row' }, [
-      field('catname', ec.name, function (e) { editCatField({ name: e.target.value }); }),
+      field('catname', ec.name, function (e) { editCatField({ name: e.target.value }); }, { al: 'Panel name' }),
       field('catkey', ec.key, function (e) { updateCat({ key: e.target.value.slice(0, 1).toLowerCase() }); },
-        { c: 'key' + (dupeKeys(S.cats)[hotkey(ec)] ? ' bad' : ''), max: '1' })
+        { c: 'key' + (dupeKeys(S.cats)[hotkey(ec)] ? ' bad' : ''), max: '1', al: 'Panel hotkey' })
     ]),
     D.linksBox,
     h('div', { s: 'display:flex;gap:6px;margin-top:4px' }, [
       field('nl', S.nl, function (e) { S.nl = e.target.value; }, { c: 'tiny', ph: 'label' }),
       field('nk', S.nk, function (e) { S.nk = e.target.value.slice(0, 1).toLowerCase(); e.target.value = S.nk; },
-        { c: 'tiny', max: '1', s: 'width:34px;flex:none;color:var(--accent);text-align:center;padding:8px 4px' }),
+        { c: 'tiny', max: '1', al: 'New link hotkey', s: 'width:34px;flex:none;color:var(--accent);text-align:center;padding:8px 4px' }),
       field('nu', S.nu, function (e) { S.nu = e.target.value; }, { c: 'tiny', ph: 'url' }),
       btn('ADD', function () {
         if (!S.nl.trim()) return;
@@ -2926,7 +2928,8 @@ function renderTray() {
       }, { warn: 1, al: 'Delete image', s: 'width:38px;flex:none;font-size:11px;letter-spacing:0' })
     ]),
     h('div', { c: 'thumbs' }, S.imgs.map(function (t, i) {
-      return h('div', { c: 'th' + (i === S.imgIdx ? ' on' : ''), btn: 1, al: 'Image ' + (i + 1), a: { 'data-k': 'thumb-' + i }, on: { click: function () {
+      var on = i === S.imgIdx;
+      return h('div', { c: 'th' + (on ? ' on' : ''), btn: 1, al: 'Image ' + (i + 1), a: { 'data-k': 'thumb-' + i, 'aria-pressed': String(on) }, on: { click: function () {
         setState({ imgIdx: i }, function () { applyImage(); persist(); });
       } } }, imgSrc(t) ? h('img', { a: { src: imgSrc(t), alt: '' } }) : null);
     })),
@@ -2949,7 +2952,7 @@ function renderTray() {
   ]);
 
   /* 08 SEARCH */
-  var engSel = h('select', { c: 'sel', a: { 'data-k': 'engsel' }, on: {
+  var engSel = h('select', { c: 'sel', a: { 'data-k': 'engsel', 'aria-label': 'Default search engine' }, on: {
     change: function (e) { set({ engine: e.target.value }); }
   } });
   fillList(engSel);
@@ -2968,7 +2971,7 @@ function renderTray() {
   var s09 = sec(null, [
     head('09 TAB · タブ'),
     h('div', { c: 'row' }, [
-      field('tabtitle', S.tabTitle, function (e) { fieldEdit({ tabTitle: e.target.value }, { theme: true }); }),
+      field('tabtitle', S.tabTitle, function (e) { fieldEdit({ tabTitle: e.target.value }, { theme: true }); }, { al: 'Tab title' }),
     ])
   ]);
 

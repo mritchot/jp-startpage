@@ -659,6 +659,50 @@ test('what takes the place of a control that is gone gets the focus', async () =
   assert.equal(on(), 'forums·boards');
 });
 
+test('every tray field has a name of its own', async () => {
+  const tab = await new Browser().open(), found = {};
+  const look = () => tab.body.all().forEach((n) => {
+    const key = n.getAttribute('data-k');
+    if (key && /^(INPUT|SELECT|TEXTAREA)$/.test(n.tagName)) found[key] = n.getAttribute('aria-label') || n.getAttribute('placeholder');
+  });
+  tab.press('Config');
+  tab.press('Edit gmail');
+  tab.press('CUSTOM');
+  look();
+  tab.press('URL');
+  tab.press('GIST');
+  tab.press('ONE GREETING');
+  look();
+  assert.equal(Object.keys(found).length, 28);
+  assert.deepEqual(Object.keys(found).filter((key) => !found[key]), []);
+  delete found['el-l'];   /* the open row and the row that adds a link both ask for a label and a url */
+  delete found['el-u'];
+  assert.equal(new Set(Object.values(found)).size, 26);
+});
+
+test('an option says that it is on, and an opener that it is open', async () => {
+  const tab = await new Browser().open();
+  await tab.addImages('one.png', 'two.png');
+  const state = (name, what) => tab.button(name).getAttribute('aria-' + what);
+  const open = () => ['Config', 'workspace', 'servers'].map((name) => state(name, 'expanded')).join(' ');
+  assert.equal(open(), 'false false false');
+  tab.press('workspace');
+  tab.press('Config');
+  assert.equal(open(), 'true true false');
+
+  for (const name of ['MANUAL', 'BUILT-IN', 'PROFILE', 'Accent #d4cdb8', 'Image 1']) assert.equal(state(name, 'pressed'), 'true', name);
+  tab.press('Accent #c1503c');
+  tab.press('Image 2');
+  tab.press('GIST');
+  for (const name of ['Accent #d4cdb8', 'Image 1', 'PROFILE']) assert.equal(state(name, 'pressed'), 'false', name);
+  const all = tab.body.all().filter((n) => /^(opt|sw|th)( on)?$/.test(n.className));
+  assert.ok(all.length > 20 && all.every((n) => n.getAttribute('aria-pressed') === String(/ on$/.test(n.className))));
+
+  tab.press('Config');
+  tab.press('workspace');
+  assert.equal(open(), 'false false false');
+});
+
 test('an open tray shows and edits the colors of the mode that the system turns to', async () => {
   const b = new Browser(), tab = await b.open(), S = tab.peek('S');
   const shown = () => ['accent', 'ground'].map((kind) => tab.field('hex-' + kind).value + ' ' + tab.field(kind + '-1').getAttribute('aria-label'));
