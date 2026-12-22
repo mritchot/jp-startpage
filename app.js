@@ -1210,6 +1210,8 @@ function importAsks(next) {
 function applyConfig(o, hold) {
   var next = configPlan(o);
   (hold || []).forEach(function (k) { delete next[k]; });
+  /* the place on show belongs to the mode that found it */
+  if (next.geoMode !== undefined && next.geoMode !== S.geoMode) WX_LABEL = '';
   Object.keys(next).forEach(function (k) { S[k] = next[k]; });
   S.theme = sanitizeTheme(S.theme);
   var cats = sanitizeCats(o.cats);

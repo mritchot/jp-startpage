@@ -208,6 +208,7 @@ class Tab {
   addImages(...names) { return this.pick('image/*', names.map((name) => new File(['x'], name, { type: 'image/png' }))); }
   importFile(config) { return this.pick('application/json,.json', [new File([JSON.stringify(config)], 'config.json')]); }
   read(className) { return this.body.all().find((n) => n.className === className).textContent; }
+  shows(text) { return this.body.all().some((n) => n.textContent === text); }
 
   run() {
     const tab = this, b = this.browser;
@@ -249,6 +250,17 @@ class Tab {
     this.peek = window.peek;
   }
 }
+
+/* A network that knows the cities in temps, by name, and answers nothing else */
+const weather = (temps) => (url) => new Promise((answer) => {
+  const names = Object.keys(temps), at = new URL(url);
+  const name = at.searchParams.get('name'), lat = at.searchParams.get('latitude');
+  if (name !== null) answer(Response.json(name in temps ? { results: [{ latitude: names.indexOf(name), longitude: 0 }] } : {}));
+  if (lat !== null) answer(Response.json({
+    current: { temperature_2m: temps[names[lat]], weather_code: 71 },
+    daily: { temperature_2m_max: [temps[names[lat]] + 2], temperature_2m_min: [temps[names[lat]] - 2] }
+  }));
+});
 
 /* ------------------------------------------------------------------ *
  * rotation
@@ -329,6 +341,15 @@ test('a file with no usable setting is not a config file', async () => {
   await tab.importFile({ name: 'x', city: 'OSLO', unit: 'K' });
   assert.equal(tab.peek('S').cfgMsg, 'LOADED');
   assert.deepEqual(copy(tab.peek('exportable')()), { ...before, city: 'OSLO' });
+});
+
+test('an import that changes the weather mode drops the old place name', async () => {
+  const b = new Browser({ fetch: weather({ TOKYO: 7 }) }), tab = await b.open();
+  assert.equal(tab.read('wx-temp'), '7°');
+  tab.press('Config');
+  await tab.importFile({ geoMode: 'approx' });
+  assert.equal(tab.peek('S').geoMode, 'approx');
+  assert.ok(tab.shows('LOCATING…'));
 });
 
 /* ------------------------------------------------------------------ *
