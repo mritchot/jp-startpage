@@ -199,12 +199,14 @@ class Tab {
   press(name) { const n = this.button(name); assert.ok(n, 'no button ' + name); this.blur(); n.fire('click'); }
   field(key) { return this.body.querySelector('[data-k="' + key + '"]'); }
   type(key, value) { const n = this.field(key); n.focus(); n.value = value; n.fire('input'); }
-  async addImages(...names) {
-    const n = this.body.all().find((x) => x.getAttribute('accept') === 'image/*');
-    n.files = names.map((name) => new File(['x'], name, { type: 'image/png' }));
+  async pick(accept, files) {
+    const n = this.body.all().find((x) => x.getAttribute('accept') === accept);
+    n.files = files;
     n.fire('change');
     await settle();
   }
+  addImages(...names) { return this.pick('image/*', names.map((name) => new File(['x'], name, { type: 'image/png' }))); }
+  importFile(config) { return this.pick('application/json,.json', [new File([JSON.stringify(config)], 'config.json')]); }
   read(className) { return this.body.all().find((n) => n.className === className).textContent; }
 
   run() {
@@ -221,6 +223,7 @@ class Tab {
       setTimeout: (fn, ms) => timer(fn, ms), clearTimeout: cancel,
       setInterval: (fn, ms) => timer(fn, ms, ms), clearInterval: cancel,
       requestAnimationFrame: (fn) => timer(fn, 16), performance: { now: () => b.now },
+      FileReader: class { readAsText(file) { file.text().then((text) => { this.result = text; this.onload(); }); } },
       innerWidth: 1400, innerHeight: 900, matchMedia: () => ({ matches: true, addEventListener() {} }),
       addEventListener: listen, navigator: {},
       location: { protocol: b.protocol, reload() { tab.reloads++; } },
@@ -295,6 +298,23 @@ test('a refused image reads STORAGE FULL', async () => {
   const tab = await new Browser({ refusePut: () => true }).open();
   await tab.addImages('big.gif');
   assert.equal(tab.read('img-meta'), 'STORAGE FULL');
+});
+
+/* ------------------------------------------------------------------ *
+ * import
+ * ------------------------------------------------------------------ */
+test('an import gives each panel a plain id of its own', async () => {
+  const tab = await new Browser().open();
+  tab.press('Config');
+  await tab.importFile({ cats: [
+    { id: 'q', name: 'one' }, { id: 'q', name: 'two' }, { id: 'a"b', name: 'three' }, { id: 'cat2', name: 'four' }, { name: 'five' }
+  ] });
+  const cats = () => copy(tab.peek('S').cats);
+  assert.equal(new Set(cats().map((c) => c.id)).size, 5);
+  assert.equal(cats()[0].id, 'q');
+  cats().forEach((c) => { assert.match(c.id, /^[\w-]+$/); tab.press(c.name); });   /* opening one looks it up by id */
+  tab.type('catname', 'first');
+  assert.deepEqual(cats().map((c) => c.name), ['first', 'two', 'three', 'four', 'five']);
 });
 
 /* ------------------------------------------------------------------ *

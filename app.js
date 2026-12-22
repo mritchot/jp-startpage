@@ -1077,10 +1077,17 @@ function dupeKeys(list) {
 
 function sanitizeCats(cats) {
   if (!Array.isArray(cats)) return null;
+  var used = [];
   var out = cats.filter(function (c) { return c && typeof c === 'object'; })
     .map(function (c, i) {
+      /* An edit finds its panel by id, and revealOpen() puts the id in a
+         selector, so every id is plain and belongs to one panel. */
+      var id = String(c.id || '');
+      if (!/^[\w-]+$/.test(id)) id = 'cat' + i;
+      while (used.indexOf(id) >= 0) id += '-';
+      used.push(id);
       return {
-        id: String(c.id || 'cat' + i),
+        id: id,
         name: String(c.name || ''),
         key: String(c.key || '').slice(0, 1).toLowerCase(),
         links: (Array.isArray(c.links) ? c.links : []).map(function (l) {
