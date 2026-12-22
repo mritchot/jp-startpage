@@ -1903,9 +1903,13 @@ function submitLine() {
  * keyboard
  * ------------------------------------------------------------------ */
 function handleKey(e) {
-  var tag = (e.target && e.target.tagName) || '';
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (isField(e.target)) {
+    /* An Escape during a composition belongs to the input method. Safari sends
+       it once the composition is over, with key code 229. */
+    if (e.key === 'Escape' && S.trayOpen && !e.isComposing && e.keyCode !== 229) setState({ trayOpen: false });
+    return;
+  }
 
   /* once the line holds a slash every keystroke is text, not a shortcut */
   if (typing()) {

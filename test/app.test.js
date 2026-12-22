@@ -657,6 +657,24 @@ test('what takes the place of a control that is gone gets the focus', async () =
 });
 
 /* ------------------------------------------------------------------ *
+ * keyboard
+ * ------------------------------------------------------------------ */
+test('Escape closes the tray from inside a field, but not during a composition', async () => {
+  const tab = await new Browser().open(), S = tab.peek('S');
+  for (const name of ['greeting', 'hex-accent', 'catsel', 'qcustom']) {
+    tab.press('Config');
+    if (!tab.field(name)) tab.press('CUSTOM');
+    tab.field(name).focus();
+    tab.key('Escape', { isComposing: true });
+    tab.key('Escape', { keyCode: 229 });
+    tab.key('Escape', { altKey: true });
+    assert.ok(S.trayOpen);
+    tab.key('Escape');
+    assert.ok(!S.trayOpen, name);
+  }
+});
+
+/* ------------------------------------------------------------------ *
  * rotation
  * ------------------------------------------------------------------ */
 test('DAY and WEEK turn at local midnight, and a week starts on Monday', async (t) => {
