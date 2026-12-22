@@ -585,6 +585,29 @@ test('a press removes the link it lands on while another tab changes the list', 
   assert.equal(names(b.json(LS).cats[0].links), 'calendar notion linear');
 });
 
+test('a link row stays open while another tab changes the panels, until its link is gone', async () => {
+  const b = new Browser(), tab = await b.open(), c = await b.open(), S = tab.peek('S');
+  const row = () => tab.field('el-l') && tab.field('el-l').value;
+  [tab, c].forEach((t) => t.press('Config'));
+  tab.type('tabtitle', 'x');
+  c.press('Remove gmail');
+  await settle();
+  tab.press('Edit drive');
+  await settle();
+  assert.deepEqual([names(S.cats[0].links), row()], ['calendar drive notion linear', 'drive']);
+  tab.type('el-u', 'files.example.com');   /* https:// comes when the row closes */
+  tab.blur();
+  await settle();
+  c.press('Remove calendar');
+  await settle();
+  await b.wait(1500);
+  assert.deepEqual([names(S.cats[0].links), row()], ['drive notion linear', 'drive']);
+  c.press('Remove drive');
+  await settle();
+  await b.wait(1500);
+  assert.deepEqual([names(S.cats[0].links), row()], ['notion linear', null]);
+});
+
 test('a press on a panel tab opens the panel while another tab saves', async () => {
   const b = new Browser(), tab = await b.open(), c = await b.open(), S = tab.peek('S');
   const panel = tab.button('workspace');

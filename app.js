@@ -339,11 +339,17 @@ function catchUp(force) {
 }
 
 function takeSettings(next) {
-  var place = wxKey(), cats = S.cats;
+  var place = wxKey(), cats = S.cats, panel = S.editCatId, row = (editCat().links || [])[S.editLinkIdx];
   if (next.geoMode !== S.geoMode) { WX_LABEL = ''; _wxKey = null; }   /* a mode changed and changed back needs its place again */
   Object.assign(S, next);
   S.imgIdx = Math.max(0, Math.min(S.imgIdx, S.imgs.length - 1));
-  if (S.cats !== cats) settleCats();
+  if (S.cats !== cats) {
+    settleCats();
+    /* the open link row stays open, wherever its link is now; the address may be as typed */
+    if (row) row = linkKey(Object.assign({}, row, { url: safeUrl(row.url) }));
+    var at = row && S.editCatId === panel ? (editCat().links || []).map(linkKey).indexOf(row) : -1;
+    if (at >= 0) S.editLinkIdx = at;
+  }
   if (wxKey() === place) return;
   /* By then the other tab has cached the forecast it fetched for the change. */
   clearTimeout(_wxDebounce);
