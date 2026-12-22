@@ -585,6 +585,21 @@ test('a press removes the link it lands on while another tab changes the list', 
   assert.equal(names(b.json(LS).cats[0].links), 'calendar notion linear');
 });
 
+test('a press on a panel tab opens the panel while another tab saves', async () => {
+  const b = new Browser(), tab = await b.open(), c = await b.open(), S = tab.peek('S');
+  const panel = tab.button('workspace');
+  panel.fire('mousedown', { button: 0 });
+  c.press('Config');
+  c.press('24H');
+  await settle();
+  assert.ok(panel.isConnected);
+  panel.fire('mouseup');
+  panel.fire('click');
+  assert.equal(S.openId, 'workspace');
+  await b.wait(1500);
+  assert.equal(S.clock24, false);   /* the change comes later */
+});
+
 test('one rebuild follows when the focus moves from field to field', async () => {
   const b = new Browser(), tab = await b.open(), host = tab.peek('D').trayHost, remove = host.removeChild;
   host.removeChild = (n) => { tab.blur(); return remove.call(host, n); };   /* Chromium sends focusout for a field it removes */

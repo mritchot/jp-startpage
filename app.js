@@ -2184,7 +2184,7 @@ function buildShell() {
     if (to && to.tagName === 'SELECT') { fillList(to); return; }
     setTimeout(function () { if (S.trayOpen && !_composing) renderTray(); }, 0);
   });
-  D.trayHost.addEventListener('mousedown', function (e) {
+  D.root.addEventListener('mousedown', function (e) {
     _pressed = e.button === 0 && e.target.tagName !== 'SELECT';
   });
   /* A drag or a menu can take the place of the mouseup, so a mouse that moves
@@ -2672,9 +2672,9 @@ function buildLinkRow(l, i, dupe) {
    that node down mid-compose drops the pre-edit, so the rebuild waits. */
 var _composing = false;
 
-/* True while the mouse button is down in the tray. A click comes only if what
-   was pressed is still there at the release, so the rebuild waits until then.
-   _due is true while one waits. */
+/* True while the mouse button is down. A click comes only if what was pressed
+   is still there at the release, so a rebuild of the tray waits until then, and
+   so does another tab's change. _due is true while a rebuild waits. */
 var _pressed = false, _due = false;
 
 /* Lists the panels or the engines in their dropdown */
