@@ -1537,6 +1537,18 @@ test('sync that ends in one tab ends in another that has a field in use', async 
   }
 });
 
+test('sync that starts in one tab pushes what another was typing', async () => {
+  const profile = new Profile(), b = machine(profile), tab = await b.open(), next = await b.open();
+  [tab, next].forEach((t) => t.press('Config'));
+  tab.field('greeting').focus();
+  next.press('PROFILE SYNC OFF');
+  await b.wait(10000);   /* that tab has no push waiting */
+  tab.type('greeting', 'typed meanwhile');
+  tab.blur();
+  await b.wait(6000);
+  assert.equal(profile.setup.greeting, 'typed meanwhile');
+});
+
 test('RESET DEFAULTS while a push is on its way leaves nothing behind', async () => {
   const profile = new Profile(), b = machine(profile), tab = await syncOn(b), c = await b.open();
   c.press('Config');

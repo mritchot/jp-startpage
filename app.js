@@ -331,7 +331,9 @@ function catchUp(force) {
   }
   var next = withStored(text);   /* before takeImages() moves S.imgIdx */
   if (list !== _imgSeen) { takeImages(imagesWithStored(list)); _imgSeen = list; _storeWarn = ''; }
+  var synced = S.profileSync;
   takeSettings(next); _seen = text;
+  if (S.profileSync && !synced) psQueue();   /* this tab's own changes did not know of the sync yet */
   applyQuotes();
   applyTheme();
   render();
