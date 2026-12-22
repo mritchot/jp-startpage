@@ -689,6 +689,43 @@ test('a paste goes to the field with the focus, not to an unfinished search line
   assert.deepEqual([S.line, taken], ['/made-up', true]);
 });
 
+test('the hotkey that a name shows is the one that works', async () => {
+  const tab = await new Browser().open(), S = tab.peek('S');
+  const shown = () => tab.peek('D').panels.children[0].children[0].textContent;
+  const opens = (key) => { tab.blur(); S.openId = null; tab.key(key); return (S.cats.find((c) => c.id === S.openId) || {}).name; };
+  tab.press('Config');
+  tab.type('catkey', '');
+  assert.deepEqual([shown(), opens('w')], ['/w/orkspace', 'workspace']);
+  tab.type('catname', '日本 Web');
+  assert.deepEqual([shown(), opens('w')], ['日本 /W/eb', '日本 Web']);
+  tab.type('catname', '日本');
+  assert.deepEqual([shown(), opens('w'), opens('日')], ['日本', undefined, undefined]);
+  tab.type('catkey', '日');
+  assert.equal(shown(), '日本');
+  tab.type('catkey', '');
+  for (const blank of ['', ' ']) {   /* with no text at all there is nothing to click */
+    tab.type('catname', blank);
+    assert.equal(shown().trim(), '//');
+  }
+  tab.type('catname', 'files');   /* another panel's own key comes first, and the tray warns */
+  assert.equal(opens('f'), 'forums·boards');
+  tab.peek('render')();
+  assert.match(tab.field('catkey').className, / bad$/);
+
+  tab.press('Edit gmail');
+  tab.type('el-k', '');
+  tab.type('nl', '日本');
+  tab.press('ADD');
+  assert.equal(S.cats[0].links[5].key, '');
+  tab.key('Escape');   /* the row is still open */
+  S.openId = S.cats[0].id;
+  tab.key('g');
+  assert.match(tab.peek('location').href, /mail\.google/);
+  S.editLinkIdx = null;
+  tab.press('Config');
+  assert.deepEqual(['gmail', '日本'].map((name) => tab.button('Edit ' + name).children[0].textContent), ['g', '']);
+});
+
 /* ------------------------------------------------------------------ *
  * rotation
  * ------------------------------------------------------------------ */

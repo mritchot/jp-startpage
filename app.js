@@ -1301,12 +1301,24 @@ function liveUrl(raw) {
   return /^\s*(javascript|data|vbscript|file)\s*:/i.test(u) ? '' : u;
 }
 
-/* keys claimed by more than one entry in the same list — first match wins at
+/* The hotkey of a panel or a link: its own key, or else the first letter or
+   digit of its name. No other character can be one: handleKey() ignores them. */
+function hotkey(x) {
+  var m = (String(x.key || '') + String(x.name || x.label || '')).toLowerCase().match(/[a-z0-9]/);
+  return m ? m[0] : '';
+}
+/* The entry that a key picks. A key of its own comes before a first letter. */
+function byKey(list, k) {
+  var all = list.filter(function (x) { return hotkey(x) === k; });
+  return all.filter(function (x) { return String(x.key || '').toLowerCase() === k; })[0] || all[0];
+}
+
+/* hotkeys claimed by more than one entry in the same list — only one wins at
    the keyboard, so the loser needs to be visible in the tray */
 function dupeKeys(list) {
   var seen = {}, dupe = {};
   (list || []).forEach(function (x) {
-    var k = String(x && x.key || '').toLowerCase();
+    var k = hotkey(x);
     if (!k) return;
     if (seen[k]) dupe[k] = true; else seen[k] = true;
   });
@@ -1937,15 +1949,15 @@ function handleKey(e) {
 
   var open = S.cats.filter(function (c) { return c.id === S.openId; })[0];
   if (open) {
-    var link = open.links.filter(function (l) { return (l.key || '').toLowerCase() === k; })[0];
+    var link = byKey(open.links, k);
     if (link) {
       e.preventDefault();
       location.href = safeUrl(link.url);
-      setState({ openId: null, line: (open.key || '').toLowerCase() + ' ' + k + ' ▸' });
+      setState({ openId: null, line: hotkey(open) + ' ' + k + ' ▸' });
       return;
     }
   }
-  var cat = S.cats.filter(function (c) { return (c.key || '').toLowerCase() === k; })[0];
+  var cat = byKey(S.cats, k);
   if (cat) {
     e.preventDefault();
     var same = S.openId === cat.id;
@@ -2031,11 +2043,15 @@ function playFlip(container) {
   });
 }
 
-function mark(name, key) {
-  var n = String(name || '');
-  var i = n.toLowerCase().indexOf(String(key || '').toLowerCase());
-  if (i < 0) return { pre: '', k: String(key || '').slice(0, 1), post: n };
-  return { pre: n.slice(0, i), k: n.slice(i, i + 1), post: n.slice(i + 1) };
+/* The name of a panel or a link with its hotkey set off by slashes, as in
+   /g/mail. A name with no hotkey has no slashes. A blank name keeps them,
+   because a link with no text has no height and cannot be clicked. */
+function mark(x) {
+  var n = String(x.name || x.label || ''), k = hotkey(x);
+  if (!k) return { pre: n, sl: n.trim() ? '' : '/', k: '', post: '' };
+  var i = n.toLowerCase().indexOf(k);
+  if (i < 0) return { pre: '', sl: '/', k: k, post: n };
+  return { pre: n.slice(0, i), sl: '/', k: n.slice(i, i + 1), post: n.slice(i + 1) };
 }
 
 /* Only a public host name reaches the favicon service. The URL is parsed, not
@@ -2316,14 +2332,14 @@ function railFades() {
 function catIndex(node) { return Array.prototype.indexOf.call(D.panels.children, node); }
 
 function buildCat(c) {
-  var m = mark(c.name, c.key);
+  var m = mark(c);
   var isOpen = S.openId === c.id;
 
   var tabT = isOpen
-    ? h('div', { c: 'vt tab-t', t: m.pre + '/' + m.k + '/' + m.post })
+    ? h('div', { c: 'vt tab-t', t: m.pre + m.sl + m.k + m.sl + m.post })
     : h('div', { c: 'vt tab-t' }, [
-        m.pre, h('span', { c: 'sl', t: '/' }), h('span', { c: 'hk', t: m.k }),
-        h('span', { c: 'sl', t: '/' }), m.post
+        m.pre, h('span', { c: 'sl', t: m.sl }), h('span', { c: 'hk', t: m.k }),
+        h('span', { c: 'sl', t: m.sl }), m.post
       ]);
 
   var tab = h('div', { c: 'box tab' + (isOpen ? ' on' : ''), btn: 1, al: c.name, a: { 'data-k': c.id }, on: { click: function () {
@@ -2333,14 +2349,14 @@ function buildCat(c) {
   var kids = [tab];
   if (isOpen) {
     kids.push(h('div', { c: 'pane' }, c.links.map(function (l, i) {
-      var lm = mark(l.label, l.key);
+      var lm = mark(l);
       /* the row open in the tray holds a half-typed URL; its icon waits for the close */
       var icon = (c.id === S.editCatId && i === S.editLinkIdx) ? '' : faviconFor(l.url);
       return h('a', { c: 'lnk', a: { href: safeUrl(l.url), rel: 'noreferrer', 'data-k': c.id + '/' + i } }, [
         icon ? h('img', { a: { src: icon, alt: '' } }) : null,
         h('span', {}, [
-          lm.pre, h('span', { c: 'sl', t: '/' }), h('span', { c: 'hk', t: lm.k }),
-          h('span', { c: 'sl', t: '/' }), lm.post
+          lm.pre, h('span', { c: 'sl', t: lm.sl }), h('span', { c: 'hk', t: lm.k }),
+          h('span', { c: 'sl', t: lm.sl }), lm.post
         ])
       ]);
     })));
@@ -2521,7 +2537,7 @@ function normalizedLinks(i) {
   if (i == null || !links[i]) return null;
   var l = links[i];
   var fix = { url: safeUrl(l.url) };
-  if (!l.key && l.label) fix.key = l.label.charAt(0).toLowerCase();
+  if (!l.key && hotkey(l)) fix.key = hotkey(l);
   if (fix.url === l.url && fix.key === undefined) return null;
   return links.map(function (x, j) { return j === i ? Object.assign({}, x, fix) : x; });
 }
@@ -2558,7 +2574,7 @@ function buildLinkEdit(l, i, dupe) {
   } };
   var keyIn = field('el-k', l.key, function (e) {
     patchLinkKey(i, e.target.value.slice(0, 1).toLowerCase());
-  }, { c: 'tiny' + (dupe[String(l.key || '').toLowerCase()] ? ' bad' : ''), max: '1',
+  }, { c: 'tiny' + (dupe[hotkey(l)] ? ' bad' : ''), max: '1',
        s: 'width:34px;flex:none;color:var(--accent);text-align:center;padding:8px 4px', on: commit });
   var labIn = field('el-l', l.label, function (e) {
     patchLink(i, { label: e.target.value });
@@ -2602,7 +2618,7 @@ function buildLinkRow(l, i, dupe) {
     h('div', { c: 'lmid', btn: 1, al: 'Edit ' + (l.label || 'link'), a: { 'data-k': 'link-' + i }, on: { click: function () {
       openLinkEdit(linkIndex(node));
     } } }, [
-      h('span', { c: 'k' + (dupe[String(l.key || '').toLowerCase()] ? ' dup' : ''), t: l.key }),
+      h('span', { c: 'k' + (dupe[hotkey(l)] ? ' dup' : ''), t: hotkey(l) }),
       h('span', { c: 'nm', t: l.label }),
       h('span', { c: 'hs', t: String(l.url).replace(/^https?:\/\//, '').split('/')[0] })
     ]),
@@ -2855,7 +2871,7 @@ function renderTray() {
     h('div', { c: 'row' }, [
       field('catname', ec.name, function (e) { editCatField({ name: e.target.value }); }),
       field('catkey', ec.key, function (e) { updateCat({ key: e.target.value.slice(0, 1).toLowerCase() }); },
-        { c: 'key' + (dupeKeys(S.cats)[String(ec.key || '').toLowerCase()] ? ' bad' : ''), max: '1' })
+        { c: 'key' + (dupeKeys(S.cats)[hotkey(ec)] ? ' bad' : ''), max: '1' })
     ]),
     D.linksBox,
     h('div', { s: 'display:flex;gap:6px;margin-top:4px' }, [
@@ -2866,7 +2882,7 @@ function renderTray() {
       btn('ADD', function () {
         if (!S.nl.trim()) return;
         var label = S.nl.trim();
-        var key = (S.nk || label[0]).toLowerCase();
+        var key = S.nk || hotkey({ label: label });
         var url = safeUrl(S.nu);
         S.nl = ''; S.nk = ''; S.nu = '';
         updateCat({ links: (editCat().links || []).concat([{ label: label, key: key, url: url }]) });
