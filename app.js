@@ -1535,8 +1535,8 @@ function cfgImportFile(file) {
  *
  * The browser's own extension storage, which Chrome and Firefox replicate
  * across a signed-in profile. Same payload as the gist path, so the token and
- * the gist id are excluded by construction. Images stay out: they are data
- * URLs in a separate key and would blow the quota on the first write.
+ * the gist id are excluded by construction. Images stay out: they are Blobs in
+ * IndexedDB, and a single one can exceed the whole quota.
  *
  * Both browsers cap an item at 8,192 bytes and the whole area at 102,400, so
  * the payload is sliced across numbered items. Chrome also rate-limits writes
@@ -1804,8 +1804,8 @@ function psStamp() {
  *
  * A classic GitHub token with the `gist` scope, kept in this browser's
  * localStorage by the extension and in memory by any other copy (KEEP_TOKEN).
- * It is deliberately absent from exportable(), so neither the clipboard export
- * nor the synced payload can ever carry it.
+ * It is deliberately absent from exportable(), so neither the file export nor
+ * the synced payload can ever carry it.
  * ------------------------------------------------------------------ */
 var SYNC_FILE = 'jp-startpage.json';
 var _syncMsg = '';
@@ -2580,8 +2580,8 @@ function patchLinkKey(i, key) {
   }) });
 }
 
-/* Drag is off while a row is open: the edited row is not draggable, so the
-   pointer belongs to the fields. */
+/* The open row is not draggable, so the pointer belongs to its fields. The
+   other rows still are. */
 function buildLinkEdit(l, i, dupe) {
   var commit = { keydown: function (e) {
     if (e.key === 'Enter') { e.preventDefault(); closeLinkEdit(); focusOn(D.tray, 'link-' + i); }
