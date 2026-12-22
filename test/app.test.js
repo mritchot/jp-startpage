@@ -885,6 +885,23 @@ test('an image the store refuses costs no other image of the same drop', async (
   assert.equal(tab.read('img-meta'), 'STORAGE FULL');
 });
 
+test('images from before the image store move into it, and one that is refused stays where it was', async () => {
+  const b = new Browser({ refusePut: (blob) => blob.type === 'image/gif' });
+  const old = (id, type) => ({ id, s: 1, x: 0, y: 0, src: 'data:' + type + ';base64,' + btoa(type) });
+  b.store.set(IMAGES, JSON.stringify([old('one', 'image/png'), old('two', 'image/gif')]));
+  const start = async () => {
+    const tab = await b.open(), S = tab.peek('S');
+    assert.ok(S.imgs.length === 2 && S.imgs.every((im) => tab.peek('imgSrc')(im)), 'both show');
+    b.close(tab);
+    return b.json(IMAGES).map((im) => 'src' in im);
+  };
+  assert.deepEqual(await start(), [false, true]);
+  assert.equal(await b.blobs.get('one').text(), 'image/png');
+  b.refusePut = () => false;   /* the next start tries again */
+  assert.deepEqual(await start(), [false, false]);
+  assert.equal(await b.blobs.get('two').text(), 'image/gif');
+});
+
 test('a refused image reads STORAGE FULL', async () => {
   const tab = await new Browser({ refusePut: () => true }).open();
   await tab.addImages('big.gif');
@@ -1204,6 +1221,24 @@ test('a refused write leaves the stored setup whole', async () => {
   await b.open();   /* the next start tries again */
   assert.equal(profile.setup.quoteCustom, 'short');
   assert.deepEqual(Object.keys(profile.items), ['p0', 'pmeta']);
+});
+
+test('a setup of kana and emoji is cut into parts that fit, and comes back whole', async () => {
+  const profile = new Profile(), b = machine(profile), tab = await syncOn(b);
+  const text = ('作者, "静けさ" ' + '\u{1f338}'.repeat(20) + '\n').repeat(500);
+  tab.press('CUSTOM');
+  for (const lead of ['', 'x', 'xx', 'xxx']) {   /* each one moves the cuts */
+    tab.type('qcustom', lead + text);
+    await b.wait(3000);
+    assert.equal(profile.setup.quoteCustom, lead + text);
+    for (let i = 0; i < profile.items.pmeta.n; i++) {
+      const key = 'p' + i, part = profile.items[key];
+      assert.ok(Buffer.byteLength(key + JSON.stringify(part)) <= 8192, key);
+      assert.ok(part.isWellFormed(), key + ' ends inside an emoji');
+    }
+  }
+  const far = await syncOn(machine(profile));
+  assert.equal(far.peek('S').quoteCustom, 'xxx' + text);
 });
 
 test('a setup in few parts replaces one in many that fills the storage', async () => {
