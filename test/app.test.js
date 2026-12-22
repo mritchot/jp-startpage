@@ -69,7 +69,10 @@ class Node {
     for (let n = this; n; n = n.parentNode) (n.on[type] || []).slice().forEach((fn) => fn.call(n, e));
     this.page.emit(type, e);
   }
-  focus() { if (this.page.focused !== this) { this.page.blur(this); this.page.focused = this; } }
+  /* ring stands for the focus outline: a mouse press shows none */
+  focus(opt) { if (this.page.focused !== this) { this.page.blur(this); this.page.focused = this; } this.ring = !opt || opt.focusVisible !== false; }
+  matches() { return this.ring; }
+  click() { this.fire('click'); }
 }
 
 /* IndexedDB with one store. A put that refusePut() picks fails as in a browser:
@@ -202,12 +205,13 @@ class Tab {
   /* the mouse button goes down on n, and 80 ms later it is up. No click comes if n is gone by then. */
   async mouse(n) {
     n.fire('mousedown', { button: 0 });
-    n.focus();
+    n.focus({ focusVisible: false });
     await this.browser.wait(80);
     n.fire('mouseup');
     if (n.isConnected) n.fire('click');
     await this.browser.wait(0);
   }
+  key(key, init) { this.active.fire('keydown', { key, ...init }); }
   field(key) { return this.body.querySelector('[data-k="' + key + '"]'); }
   type(key, value) { const n = this.field(key); n.focus(); n.value = value; n.fire('input'); }
   async pick(accept, files) {
@@ -588,6 +592,68 @@ test('one rebuild follows when the focus moves from field to field', async () =>
   b.timers.splice(b.timers.indexOf(due()[0]), 1)[0].fn();
   assert.deepEqual(due(), []);
   assert.equal(tab.active, tab.field('tabtitle'));
+});
+
+test('a tray button or a panel tab keeps the focus when it is drawn anew', async () => {
+  const b = machine(new Profile());
+  b.confirm = () => false;
+  const tab = await b.open(), S = tab.peek('S');
+  await tab.addImages('one.png', 'two.png');
+  tab.press('Config');
+  const all = () => ['tray', 'panels'].flatMap((host) => tab.peek('D')[host].all())
+    .filter((n) => n.getAttribute('role') === 'button' && !/^Remove /.test(n.getAttribute('aria-label')));
+  const kept = (name, label) => {
+    assert.ok(tab.active !== tab.body, 'the focus is lost after ' + label);
+    assert.equal(tab.active.getAttribute('data-k'), name);
+    assert.equal(all().filter((n) => n.getAttribute('data-k') === name).length, 1);
+  };
+  const visit = (n) => {
+    const name = n.getAttribute('data-k'), label = n.getAttribute('aria-label') || n.textContent;
+    n.focus();
+    tab.key('Enter');
+    kept(name, label);
+    tab.peek('render')();   /* as another tab can cause it */
+    kept(name, label);
+  };
+  for (let i = 0; i < all().length; i++) visit(all()[i]);
+  tab.press('PROFILE');
+  visit(tab.button('PROFILE SYNC OFF'));
+
+  await tab.mouse(tab.button('FIT'));
+  tab.key('w');
+  assert.equal(tab.active.ring, false);   /* the hotkey draws no outline on it */
+  kept('FIT', 'FIT');
+
+  const panels = S.cats.length;   /* a held key acts once */
+  tab.button('Delete panel').focus();
+  tab.key('Enter');
+  tab.key('Enter', { repeat: true });
+  assert.equal(S.cats.length, panels - 1);
+});
+
+test('what takes the place of a control that is gone gets the focus', async () => {
+  const tab = await new Browser().open(), on = () => tab.active.getAttribute('aria-label') || tab.active.textContent;
+  const enter = (n) => { n.focus(); tab.peek('render')(); tab.key('Enter'); };
+  tab.press('Config');
+  enter(tab.button('Remove drive'));
+  assert.equal(on(), 'Edit notion');
+  enter(tab.button('Remove linear'));
+  assert.equal(on(), 'Edit notion');
+  tab.key('Enter');
+  enter(tab.field('el-l'));
+  assert.equal(on(), 'Edit notion');
+  ['gmail', 'calendar', 'notion'].forEach((name) => enter(tab.button('Remove ' + name)));
+  assert.equal(on(), 'ADD');
+  tab.press('APPROX');
+  tab.peek('geoFail')('NO CONSENT');
+  enter(tab.button('NO CONSENT'));
+  assert.equal(on(), 'APPROX');
+
+  tab.press('Config');
+  tab.press('forums·boards');
+  tab.peek('D').panels.querySelector('[href]').focus();
+  tab.key('Escape');
+  assert.equal(on(), 'forums·boards');
 });
 
 /* ------------------------------------------------------------------ *

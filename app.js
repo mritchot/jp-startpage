@@ -165,7 +165,8 @@ function h(tag, opt, kids) {
       if (opt.al) e.setAttribute('aria-label', opt.al);
       e.addEventListener('keydown', function (ev) {
         if (typing()) return;   /* the command line owns the keyboard */
-        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); e.click(); }
+        /* a held key repeats keydown; it acts once */
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); if (!ev.repeat) e.click(); }
       });
     }
   }
@@ -2276,8 +2277,10 @@ function renderPanels() {
   /* while a drag is live, move the existing nodes instead of rebuilding —
      destroying the dragged element would abort the drag operation */
   if (_dragC != null && D.panels.children.length === S.cats.length) { reflowPanels(); return; }
+  var focus = snapFocus(D.panels);
   clear(D.panels);
   D.panels.appendChild(frag(S.cats.map(buildCat)));
+  restoreFocus(D.panels, focus);
   playFlip(D.panels);
   if (D.root) applyRailPad(D.root);
   revealOpen();
@@ -2319,7 +2322,7 @@ function buildCat(c) {
         h('span', { c: 'sl', t: '/' }), m.post
       ]);
 
-  var tab = h('div', { c: 'box tab' + (isOpen ? ' on' : ''), btn: 1, al: c.name, on: { click: function () {
+  var tab = h('div', { c: 'box tab' + (isOpen ? ' on' : ''), btn: 1, al: c.name, a: { 'data-k': c.id }, on: { click: function () {
     setState({ openId: S.openId === c.id ? null : c.id, line: '' });
   } } }, tabT);
 
@@ -2329,7 +2332,7 @@ function buildCat(c) {
       var lm = mark(l.label, l.key);
       /* the row open in the tray holds a half-typed URL; its icon waits for the close */
       var icon = (c.id === S.editCatId && i === S.editLinkIdx) ? '' : faviconFor(l.url);
-      return h('a', { c: 'lnk', a: { href: safeUrl(l.url), rel: 'noreferrer' } }, [
+      return h('a', { c: 'lnk', a: { href: safeUrl(l.url), rel: 'noreferrer', 'data-k': c.id + '/' + i } }, [
         icon ? h('img', { a: { src: icon, alt: '' } }) : null,
         h('span', {}, [
           lm.pre, h('span', { c: 'sl', t: '/' }), h('span', { c: 'hk', t: lm.k }),
@@ -2380,15 +2383,21 @@ var _dragC = null, _dragL = null;
 /* ------------------------------------------------------------------ *
  * config tray
  * ------------------------------------------------------------------ */
+/* Focus finds a control again after a rebuild by its data-k. A button whose
+   label changes needs opt.k for that. */
 function btn(label, fn, opt) {
   opt = opt || {};
   return h('div', {
     c: 'btn' + (opt.f ? ' f' : '') + (opt.warn ? ' warn' : ''),
-    t: label, s: opt.s || null, btn: 1, al: opt.al || null, on: { click: fn }
+    t: label, s: opt.s || null, btn: 1, al: opt.al || null, a: { 'data-k': opt.k || opt.al || label }, on: { click: fn }
   });
 }
 function stp(label, fn, al) {
-  return h('div', { c: 'stp', t: label, btn: 1, al: al || null, on: { click: fn } });
+  return h('div', { c: 'stp', t: label, btn: 1, al: al, a: { 'data-k': al }, on: { click: fn } });
+}
+/* One of the options that a setting has */
+function choice(key, on, label, fn) {
+  return h('div', { c: 'opt' + (on ? ' on' : ''), t: label, btn: 1, a: { 'data-k': key }, on: { click: fn } });
 }
 function field(key, value, fn, opt) {
   opt = opt || {};
@@ -2422,7 +2431,7 @@ function colorControl(kind) {
     var on = S.theme[slot] === i;
     return h('div', {
       c: 'sw' + (on ? ' on' : ''), s: 'background:' + pr[mode],
-      btn: 1, al: (isAccent ? 'Accent ' : 'Ground ') + pr[mode],
+      btn: 1, al: (isAccent ? 'Accent ' : 'Ground ') + pr[mode], a: { 'data-k': kind + '-' + i },
       on: { click: function () { var o = {}; o[slot] = i; pick(o); } }
     });
   });
@@ -2459,21 +2468,29 @@ function colorControl(kind) {
 function sec(cls, kids) { return h('div', { c: 'sec' + (cls ? ' ' + cls : '') }, kids); }
 function note(t) { return h('div', { c: 'note', t: t }); }
 
-function snapFocus() {
+function snapFocus(host) {
   var a = document.activeElement;
-  if (!a || !D.tray || !D.tray.contains(a)) return null;
+  if (!a || !host || !host.contains(a)) return null;
   var k = a.getAttribute('data-k');
   if (!k) return null;
   var o = { k: k };
-  try { o.s = a.selectionStart; o.e = a.selectionEnd; } catch (err) {}
+  try { o.s = a.selectionStart; o.e = a.selectionEnd; o.ring = a.matches(':focus-visible'); } catch (err) {}
   return o;
 }
-function restoreFocus(f) {
-  if (!f || !D.tray) return;
-  var el = D.tray.querySelector('[data-k="' + f.k + '"]');
-  if (!el) return;
-  el.focus();
-  if (f.s != null) { try { el.setSelectionRange(f.s, f.e); } catch (err) {} }
+function restoreFocus(host, f) {
+  if (!f) return;
+  /* a link in a pane that has closed leaves the focus to its tab */
+  var el = focusOn(host, f.k, f.ring) || focusOn(host, f.k.split('/')[0], f.ring);
+  if (el && f.s != null) { try { el.setSelectionRange(f.s, f.e); } catch (err) {} }
+}
+/* No scrolling, because a forecast can rebuild the tray after the reader has
+   scrolled the control out of view. ring says whether the focus outline shows.
+   Without it the browser decides, and after a hotkey it would show one on a
+   control that the mouse had pressed. */
+function focusOn(host, k, ring) {
+  var el = host && host.querySelector('[data-k="' + k + '"]');
+  if (el) el.focus({ preventScroll: true, focusVisible: ring });
+  return el;
 }
 
 function linkKey(l) { return (l.label || '') + '|' + (l.key || '') + '|' + (l.url || ''); }
@@ -2532,7 +2549,9 @@ function patchLinkKey(i, key) {
 /* Drag is off while a row is open: the edited row is not draggable, so the
    pointer belongs to the fields. */
 function buildLinkEdit(l, i, dupe) {
-  var commit = { keydown: function (e) { if (e.key === 'Enter') { e.preventDefault(); closeLinkEdit(); } } };
+  var commit = { keydown: function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); closeLinkEdit(); focusOn(D.tray, 'link-' + i); }
+  } };
   var keyIn = field('el-k', l.key, function (e) {
     patchLinkKey(i, e.target.value.slice(0, 1).toLowerCase());
   }, { c: 'tiny' + (dupe[String(l.key || '').toLowerCase()] ? ' bad' : ''), max: '1',
@@ -2547,7 +2566,7 @@ function buildLinkEdit(l, i, dupe) {
   return h('div', { c: 'lrow edit', a: { 'data-lid': linkKey(l) } }, [
     h('div', { c: 'erow' }, [
       keyIn, labIn,
-      h('div', { c: 'stp', t: '✓', btn: 1, al: 'Done editing', on: { click: closeLinkEdit } })
+      h('div', { c: 'stp', t: '✓', btn: 1, al: 'Done editing', a: { 'data-k': 'link-' + i }, on: { click: closeLinkEdit } })
     ]),
     h('div', { c: 'erow' }, [urlIn])
   ]);
@@ -2576,18 +2595,20 @@ function buildLinkRow(l, i, dupe) {
     h('span', { c: 'grip', t: '⣿' }),
     /* one focusable target for the whole middle: a drag suppresses the click,
        so grabbing the row to reorder never opens the editor */
-    h('div', { c: 'lmid', btn: 1, al: 'Edit ' + (l.label || 'link'), on: { click: function () {
+    h('div', { c: 'lmid', btn: 1, al: 'Edit ' + (l.label || 'link'), a: { 'data-k': 'link-' + i }, on: { click: function () {
       openLinkEdit(linkIndex(node));
     } } }, [
       h('span', { c: 'k' + (dupe[String(l.key || '').toLowerCase()] ? ' dup' : ''), t: l.key }),
       h('span', { c: 'nm', t: l.label }),
       h('span', { c: 'hs', t: String(l.url).replace(/^https?:\/\//, '').split('/')[0] })
     ]),
-    h('span', { c: 'rm', t: '×', btn: 1, al: 'Remove ' + (l.label || 'link'), on: { click: function (e) {
+    h('span', { c: 'rm', t: '×', btn: 1, al: 'Remove ' + (l.label || 'link'), a: { 'data-k': 'rm-' + i }, on: { click: function (e) {
       e.stopPropagation();
       var i = linkIndex(node), cur = editCat().links || [];
       S.editLinkIdx = null;
       updateCat({ links: cur.filter(function (_, j) { return j !== i; }) });
+      /* the row that takes this one's place, the last one, or none */
+      focusOn(D.tray, 'link-' + i) || focusOn(D.tray, 'link-' + (i - 1)) || focusOn(D.tray, 'ADD');
     } } })
   ]);
   return node;
@@ -2642,7 +2663,7 @@ function renderTray() {
   if (_composing && S.trayOpen && D.tray) return;
   if (_pressed && S.trayOpen && D.tray) { _due = true; return; }
   _due = false;
-  var focus = snapFocus();
+  var focus = snapFocus(D.tray);
   var scrolled = D.tray ? D.tray.scrollTop : 0;
   D.tray = null;   /* before the clear, which can send a focusout */
   D.linksBox = null;
@@ -2663,19 +2684,19 @@ function renderTray() {
     h('div', { c: 'row' }, [
       btn(S.themeMode === 'auto' ? 'SYSTEM' : (S.themeMode === 'light' ? 'LIGHT' : 'DARK'), function () {
         set({ themeMode: S.themeMode === 'auto' ? 'dark' : (S.themeMode === 'dark' ? 'light' : 'auto') }, true);
-      }, { f: 1 }),
+      }, { k: 'themeMode', f: 1 }),
       btn(S.theme.grid ? 'GRID ON' : 'GRID OFF', function () {
         set({ theme: Object.assign({}, S.theme, { grid: !S.theme.grid }) }, true);
-      }, { f: 1 }),
-      btn(S.clock24 ? '24H' : '12H', function () { set({ clock24: !S.clock24 }); }, { f: 1 })
+      }, { k: 'grid', f: 1 }),
+      btn(S.clock24 ? '24H' : '12H', function () { set({ clock24: !S.clock24 }); }, { k: 'clock24', f: 1 })
     ]),
     h('div', { c: 'row' }, [
       btn(S.fitMode === 'fit' ? 'TEXT FITS BOX' : 'BOX GROWS TO TEXT', function () {
         set({ fitMode: S.fitMode === 'fit' ? 'grow' : 'fit' });
-      }, { f: 1 }),
+      }, { k: 'fitMode', f: 1 }),
       btn(S.align === 'top' ? 'PANELS TOP' : 'PANELS MID', function () {
         set({ align: S.align === 'top' ? 'center' : 'top' });
-      }, { s: 'width:112px;flex:none' })
+      }, { k: 'align', s: 'width:112px;flex:none' })
     ]),
     h('div', { c: 'row mid' }, [
       h('span', { c: 'lab', t: 'TEXT' }),
@@ -2692,7 +2713,7 @@ function renderTray() {
     h('div', { c: 'row' }, [
       btn(S.linkIcons ? 'FAVICONS ON' : 'FAVICONS OFF', function () {
         set({ linkIcons: !S.linkIcons });
-      }, { f: 1 })
+      }, { k: 'linkIcons', f: 1 })
     ])
   ]);
 
@@ -2730,19 +2751,17 @@ function renderTray() {
     head('03 GREETING · 挨拶'),
     btn(S.greetMode === 'time' ? 'BY TIME OF DAY' : 'ONE GREETING', function () {
       set({ greetMode: S.greetMode === 'time' ? 'static' : 'time' });
-    }),
+    }, { k: 'greetMode' }),
     greetBody
   ]);
 
   /* 04 WEATHER */
   var unitBtn = btn('°' + S.unit, function () { set({ unit: S.unit === 'C' ? 'F' : 'C' }); },
-    { s: 'width:64px;flex:none;letter-spacing:1px' });
+    { k: 'unit', s: 'width:64px;flex:none;letter-spacing:1px' });
   var s04 = sec(null, [
     head('04 WEATHER · 天気'),
     h('div', { c: 'row' }, GEOMODES.map(function (o) {
-      /* data-k lets focus on a mode survive the rebuild a forecast triggers */
-      return h('div', { c: 'opt' + (S.geoMode === o.id ? ' on' : ''), t: o.label, btn: 1,
-        a: { 'data-k': 'geo-' + o.id }, on: { click: function () { pickGeo(o.id); } } });
+      return choice('geo-' + o.id, S.geoMode === o.id, o.label, function () { pickGeo(o.id); });
     })),
     S.geoMode === 'manual'
       ? h('div', { c: 'row' }, [
@@ -2756,15 +2775,8 @@ function renderTray() {
       : h('div', { c: 'row' }, [
           /* Only Firefox reports NO CONSENT. There the readout asks again. */
           WX_LABEL === 'NO CONSENT'
-            ? h('div', { c: 'in', s: 'color:var(--dim);cursor:pointer', t: WX_LABEL, btn: 1,
-                on: {
-                  click: function (ev) { pickGeo(S.geoMode, ev.currentTarget); },
-                  /* Runs before the button's own Enter and Space handler: a
-                     held key repeats keydown, and the repeats do not ask. */
-                  keydown: function (ev) {
-                    if (ev.repeat && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); ev.stopImmediatePropagation(); }
-                  }
-                } })
+            ? h('div', { c: 'in', s: 'color:var(--dim);cursor:pointer', t: WX_LABEL, btn: 1, a: { 'data-k': 'geo-ask' },
+                on: { click: function (ev) { pickGeo(S.geoMode, ev.currentTarget); } } })
             : h('div', { c: 'in', s: 'color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis',
                 t: WX_LABEL || 'LOCATING…' }),
           unitBtn
@@ -2772,7 +2784,7 @@ function renderTray() {
   ]);
 
   /* 05 QUOTE */
-  D.pull = btn(_pullMsg, pullQuotes, { s: 'width:64px;flex:none;letter-spacing:1px' });
+  D.pull = btn(_pullMsg, pullQuotes, { k: 'quotePull', s: 'width:64px;flex:none;letter-spacing:1px' });
   var qCustom = h('textarea', { c: 'ta', s: 'height:74px', a: { 'data-k': 'qcustom', spellcheck: 'false',
     placeholder: 'Author, the quote text' }, on: {
     input: function (e) { S.quoteCustom = e.target.value; applyQuotes(); paint(); persist(); }
@@ -2782,12 +2794,12 @@ function renderTray() {
   var s05 = sec(null, [
     head('05 QUOTE · 引用'),
     h('div', { c: 'row' }, QSOURCES.map(function (o) {
-      return h('div', { c: 'opt' + (S.quoteSource === o.id ? ' on' : ''), t: o.label, btn: 1, on: { click: function () {
+      return choice('quoteSource-' + o.id, S.quoteSource === o.id, o.label, function () {
         S.quoteAt = Date.now();
         S.quoteSource = o.id; S.quoteIdx = 0;
         applyQuotes();
         set({ quoteSource: o.id, quoteIdx: 0 });
-      } } });
+      });
     })),
     S.quoteSource === 'custom' ? qCustom : null,
     S.quoteSource === 'url' ? h('div', { c: 'row' }, [
@@ -2798,9 +2810,9 @@ function renderTray() {
     h('div', { c: 'row mid' }, [
       h('span', { c: 'lab', t: 'ROTATE' }),
       h('div', { s: 'flex:1;display:flex;gap:5px' }, SCHED.map(function (o) {
-        return h('div', { c: 'opt' + (S.quoteSched === o.id ? ' on' : ''), t: o.label, btn: 1, on: { click: function () {
+        return choice('quoteSched-' + o.id, S.quoteSched === o.id, o.label, function () {
           set({ quoteSched: o.id, quoteAt: Date.now() });
-        } } });
+        });
       }))
     ])
   ]);
@@ -2880,7 +2892,7 @@ function renderTray() {
       }, { warn: 1, al: 'Delete image', s: 'width:38px;flex:none;font-size:11px;letter-spacing:0' })
     ]),
     h('div', { c: 'thumbs' }, S.imgs.map(function (t, i) {
-      return h('div', { c: 'th' + (i === S.imgIdx ? ' on' : ''), btn: 1, al: 'Image ' + (i + 1), on: { click: function () {
+      return h('div', { c: 'th' + (i === S.imgIdx ? ' on' : ''), btn: 1, al: 'Image ' + (i + 1), a: { 'data-k': 'thumb-' + i }, on: { click: function () {
         setState({ imgIdx: i }, function () { applyImage(); persist(); });
       } } }, imgSrc(t) ? h('img', { a: { src: imgSrc(t), alt: '' } }) : null);
     })),
@@ -2895,9 +2907,9 @@ function renderTray() {
     h('div', { c: 'row mid' }, [
       h('span', { c: 'lab', t: 'ROTATE' }),
       h('div', { s: 'flex:1;display:flex;gap:5px' }, SCHED.map(function (o) {
-        return h('div', { c: 'opt' + (S.imgSched === o.id ? ' on' : ''), t: o.label, btn: 1, on: { click: function () {
+        return choice('imgSched-' + o.id, S.imgSched === o.id, o.label, function () {
           set({ imgSched: o.id, imgAt: Date.now() });
-        } } });
+        });
       }))
     ])
   ]);
@@ -2912,7 +2924,7 @@ function renderTray() {
     h('div', { c: 'row' }, [
       engSel,
       btn(S.searchEnabled ? 'SEARCH ON' : 'SEARCH OFF', function () { set({ searchEnabled: !S.searchEnabled }); },
-        { s: 'width:96px;flex:none' })
+        { k: 'searchEnabled', s: 'width:96px;flex:none' })
     ]),
     field('engcustom', S.engineCustom, function (e) { fieldEdit({ engineCustom: e.target.value }); },
       { c: 'tiny', ph: 'https://example.com/search?q=%s' })
@@ -2972,7 +2984,7 @@ function renderTray() {
              side wins as a whole. */
           try { localStorage.removeItem(PS_KEY); } catch (e) {}
           psReconcile();
-        }, { f: 1 })
+        }, { k: 'profileSync', f: 1 })
       ]),
       h('div', { c: 'row' }, [
         btn('PUSH', psPush, { f: 1 }),
@@ -2985,15 +2997,13 @@ function renderTray() {
   var s11 = sec(null, [
     head('11 SYNC · 同期'),
     h('div', { c: 'row' }, SYNCTABS.map(function (o) {
-      return h('div', { c: 'opt' + (S.syncTab === o.id ? ' on' : ''), t: o.label, btn: 1, on: { click: function () {
-        set({ syncTab: o.id });
-      } } });
+      return choice('syncTab-' + o.id, S.syncTab === o.id, o.label, function () { set({ syncTab: o.id }); });
     }))
   ].concat(syncBody));
 
   var foot = h('div', { c: 'foot' }, [
     h('span', { t: 'ESC TO CLOSE' }),
-    h('span', { c: 'reset', t: 'RESET DEFAULTS', btn: 1, on: { click: function () {
+    h('span', { c: 'reset', t: 'RESET DEFAULTS', btn: 1, a: { 'data-k': 'reset' }, on: { click: function () {
       if (!window.confirm('Reset every panel, link and setting to defaults?')) return;
       _leaving = true;   /* nothing saves again before the reload */
       try { [LS_KEY, IMG_KEY, WX_KEY, Q_KEY, PS_KEY].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
@@ -3009,7 +3019,7 @@ function renderTray() {
   D.tray = h('div', { c: 'tray' }, [s01, s02, s03, s04, s05, s06, s07, s08, s09, s10, s11, foot]);
   D.trayHost.appendChild(D.tray);
   D.tray.scrollTop = scrolled;   /* a rebuild must not throw the reader back to the top */
-  restoreFocus(focus);
+  restoreFocus(D.tray, focus);
   playFlip(D.linksBox);
 }
 
