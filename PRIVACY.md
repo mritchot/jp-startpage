@@ -77,8 +77,9 @@ it creates for each installation.
 
 The extension does not collect or transmit personally identifiable
 information, health data, or financial and payment information. It does not
-touch authentication credentials, personal communications, web history, user
-activity, or the content of pages you visit.
+touch personal communications, web history, user activity, or the content of
+pages you visit. It touches no authentication credentials other than the GitHub
+token that you paste in for gist sync, which goes only to GitHub.
 
 Your data is never sold, never transferred to third parties for unrelated
 purposes, and never used to assess creditworthiness or for lending.
