@@ -1170,14 +1170,18 @@ function configPlan(o) {
 var GUARDED = ['geoMode', 'engine', 'engineCustom', 'linkIcons'];
 
 /* The file controls this text, so it reaches the dialog on one line and
-   capped: whitespace and control characters fold to single spaces. */
+   capped: whitespace and control characters fold to single spaces. A host name
+   that is too long loses its start, because its end says whose site it is. The
+   port is left out, because %s may stand there, and a host that is valid only
+   for some searches is shown as written. */
 function engineHost(t) {
   t = String(t || '').trim();
-  var s;
-  try { s = new URL(t.replace(/%s/g, 'x')).hostname || t; }
-  catch (e) { s = t; }
-  s = Array.from(s.replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim());
-  return s.length > 60 ? s.slice(0, 60).join('').trim() + '...' : s.join('');
+  var host, s, url = t.replace(/:[^:\]@/\\?#]+(?=[/\\?#]|$)/, '');
+  try { host = new URL(url.replace(/%s/g, 'x')).hostname; }
+  catch (e) { host = (url.match(/^https?:[/\\\s]*([^/\\?#]+)/i) || [])[1]; }
+  s = Array.from((host || t).replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim());
+  if (s.length <= 60) return s.join('');
+  return host ? '...' + s.slice(-60).join('') : s.slice(0, 60).join('').trim() + '...';
 }
 
 function importAsks(next) {

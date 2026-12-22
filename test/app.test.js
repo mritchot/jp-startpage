@@ -329,6 +329,22 @@ test('an import gives each panel a plain id of its own', async () => {
   assert.deepEqual(cats().map((c) => c.name), ['first', 'two', 'three', 'four', 'five']);
 });
 
+test('the question about a search engine shows the end of a long host name', async () => {
+  const b = new Browser({ confirm: () => false }), tab = await b.open();
+  const long = 'www.google.com.' + 'a'.repeat(50), port = ':' + '0'.repeat(60);
+  await tab.importFile({ engineCustom: 'https://' + long + '.attacker.example/?q=%s' });
+  assert.match(tab.asked[0], /^This config file changes:\n\n- Custom search engine to \.\.\.a+\.attacker\.example\n\n/);
+
+  /* neither parses with a letter for %s, but the first opens for 443 and the second for apple */
+  await tab.importFile({ engineCustom: 'https://' + long + '.attacker.example' + port + '%s?www.google.com' });
+  assert.match(tab.asked[1], / to \.\.\.a+\.attacker\.example\n/);
+  await tab.importFile({ engineCustom: 'https://\t/' + long + '%6%s.attacker.example' + port + '/www.google.com' });
+  assert.match(tab.asked[2], / to \.\.\.a+%6%s\.attacker\.example\n/);
+
+  await tab.importFile({ engineCustom: 'no address, ' + long });
+  assert.match(tab.asked[3], / to no address, www\.google\.com\.a+\.\.\.\n/);
+});
+
 test('a file with no usable setting is not a config file', async () => {
   const tab = await new Browser().open();
   tab.press('Config');
