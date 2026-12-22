@@ -138,11 +138,11 @@ A line with no comma is used as-is with nobody attributed.
 
 Only the first comma splits. Commas inside the quote itself are safe.
 
-**URL** pulls the same format from a remote file. A GitHub Gist is an easy way to provide quotes: make a gist, paste your quotes in, copy the raw file URL into the field, hit PULL. A `gist.github.com/...` page URL works too. Whatever is pulled is cached locally and will keep working offline.
+**URL** pulls the same format from a remote file. A GitHub Gist is an easy way to provide quotes: make a gist, paste your quotes in, copy the raw file URL into the field, hit PULL. A `gist.github.com/...` page URL works too. Whatever is pulled is cached locally and will keep working offline. A pull keeps the first 5,000 quotes and cuts a quote or an author at 1,000 characters.
 
 `ROTATE` sets how often the quote changes on its own: `OPEN` on every page load, then `HOUR`, `DAY`, `WEEK`, or `OFF`.
 
-For `URL`, the `PULL` button reads `PULLED` on success, or `FAILED` if the file cannot be fetched or parsed.
+For `URL`, the `PULL` button reads `PULLED` on success, or `FAILED` if the file cannot be fetched or parsed, is larger than 512 KB, or takes longer than 20 seconds.
 
 ## SYNC
 

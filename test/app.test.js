@@ -369,6 +369,34 @@ test('a quote PULL that lands late belongs to the address it started with', asyn
   assert.ok(!tab.shows('···'));
 });
 
+test('a quote PULL has limits on size, count, length, and time', async () => {
+  const { b, tab, answer } = await quotesByUrl();
+  tab.type('gist', 'https://example.com/list.txt');
+  tab.press('PULL');
+  await answer.now(('A, ' + 'x'.repeat(40) + '\n').repeat(6000) + 'B, last');
+  assert.equal(b.json(QUOTES).list.length, 5000);
+  await b.wait(1500);
+
+  tab.press('PULL');
+  await answer.now('a'.repeat(3000) + ', ' + 'q'.repeat(3000));
+  assert.deepEqual(b.json(QUOTES).list, [{ author: 'a'.repeat(1000), text: 'q'.repeat(1000) }]);
+  await b.wait(1500);
+
+  let sent = 0;   /* a body with no end */
+  tab.press('PULL');
+  await answer.now(new ReadableStream({ pull(c) { sent += 65536; c.enqueue(new Uint8Array(65536).fill(120)); } }));
+  assert.ok(tab.shows('FAILED'));
+  assert.ok(sent < 1000000, 'read ' + sent + ' bytes');
+  assert.equal(b.json(QUOTES).list.length, 1);
+  await b.wait(1700);
+
+  tab.press('PULL');   /* no answer */
+  await b.wait(19000);
+  assert.ok(tab.shows('···'));
+  await b.wait(1000);
+  assert.ok(tab.shows('FAILED'));
+});
+
 /* ------------------------------------------------------------------ *
  * import
  * ------------------------------------------------------------------ */

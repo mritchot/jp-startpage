@@ -694,6 +694,23 @@ function gistEndpoint(url) {
   return { api: false, url: u };
 }
 
+/* What one PULL may take: milliseconds, bytes, quotes, and characters in a
+   quote or an author. The list shares its storage with the settings, which stop
+   saving once it is full. */
+var Q_WAIT = 20000, Q_BYTES = 512 * 1024, Q_COUNT = 5000, Q_CHARS = 1000;
+
+/* A response body as text, or a throw as soon as it passes max bytes */
+function readText(r, max) {
+  var rd = r.body.getReader(), dec = new TextDecoder(), out = '', size = 0;
+  return rd.read().then(function take(part) {
+    if (part.done) return out + dec.decode();
+    size += part.value.length;
+    if (size > max) throw 0;
+    out += dec.decode(part.value, { stream: true });
+    return rd.read().then(take);
+  });
+}
+
 var _pullMsg = 'PULL', _pullSeq = 0;
 
 function pullQuotes() {
@@ -710,15 +727,20 @@ function pullQuotes() {
     _pullMsg = 'PULL'; renderTray();
     return true;
   };
-  fetch(ep.url, { cache: 'no-store' })
-    .then(function (r) { if (!r.ok) throw 0; return ep.api ? r.json() : r.text(); })
-    .then(function (body) {
-      var text = '';
+  var ctl = new AbortController();
+  var guard = setTimeout(function () { ctl.abort(); }, Q_WAIT);
+  fetch(ep.url, { cache: 'no-store', signal: ctl.signal })
+    .then(function (r) { if (!r.ok) throw 0; return readText(r, Q_BYTES); })
+    .then(function (text) {
+      clearTimeout(guard);
       if (ep.api) {
-        var files = body && body.files || {};
+        var files = JSON.parse(text).files || {};
+        text = '';
         Object.keys(files).forEach(function (k) { text += (files[k].content || '') + '\n'; });
-      } else { text = String(body); }
-      var list = parseQuotes(text);
+      }
+      var list = parseQuotes(text).slice(0, Q_COUNT).map(function (q) {
+        return { text: q.text.slice(0, Q_CHARS), author: q.author.slice(0, Q_CHARS) };
+      });
       if (!list.length) throw 0;
       /* one list is cached: the one for the address now in the field stays */
       if (S.gistUrl === from || !cachedRemoteQuotes()) {
@@ -731,6 +753,8 @@ function pullQuotes() {
       setTimeout(function () { _pullMsg = 'PULL'; renderTray(); }, 1400);
     })
     .catch(function () {
+      clearTimeout(guard);
+      ctl.abort();   /* stops a download that ran past the limit */
       if (left()) return;
       applyQuotes();
       _pullMsg = 'FAILED';
