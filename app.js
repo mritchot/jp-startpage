@@ -1521,8 +1521,8 @@ function loadConfig(text, name, rest) {
   var o = JSON.parse(text);
   if (!o || typeof o !== 'object' || Array.isArray(o)) throw 0;
   catchUp(true);   /* the question compares the setup with what is stored now */
-  var next = configPlan(o);
-  if (!Object.keys(next).length && !sanitizeCats(o.cats)) throw 0;
+  var next = configPlan(o), cats = sanitizeCats(o.cats);   /* before anything changes: a broken panel throws */
+  if (!Object.keys(next).length && !cats) throw 0;
   var asks = importAsks(next);
   /* Cancel keeps the guarded settings as they are and imports the rest. */
   applyConfig(o, asks.length && !window.confirm('This ' + name + ' changes:\n\n- ' +
