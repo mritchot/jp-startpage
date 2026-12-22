@@ -201,13 +201,14 @@ function record() {
   };
 }
 
-/* Every open tab holds its own copy of the settings, and all tabs share one
-   stored record. _seen is its text as this tab last read or wrote it. What
-   differs from it here was changed in this tab, and what differs from it in
-   storage was changed in another. After a save that merged in another tab's
-   change, _seen holds only this tab's side, so that change still counts as new
-   until catchUp() takes it over. */
-var _seen = null, _had = false, _leaving = false;
+/* Every open tab holds its own copy of the settings and of the image list, and
+   all tabs share one stored copy of each. _seen and _imgSeen are the stored
+   texts as this tab last read or wrote them. What differs from them here was
+   changed in this tab, and what differs from them in storage was changed in
+   another. After a save that merged in another tab's change, _seen holds only
+   this tab's side, so that change still counts as new until catchUp() takes it
+   over. */
+var _seen = null, _imgSeen = null, _had = false, _leaving = false;
 
 /* True once this tab is on its way out. A record that was there and is gone
    means that another tab ran RESET DEFAULTS or that the browser cleared the
@@ -270,9 +271,9 @@ function merge(base, mine, theirs) {
   return out;
 }
 
-/* A panel is known by its id, a link by what it holds. An item that either side
-   removed is out, and one that either side added is in. The order is the one
-   here, unless only the other side moved something. */
+/* A panel and an image are known by id, a link by what it holds. An item that
+   either side removed is out, and one that either side added is in. The order
+   is the one here, unless only the other side moved something. */
 function mergeList(base, mine, theirs) {
   var keys = function (l) { return l.map(function (x) { return x.id || linkKey(x); }); };
   var b = keys(base), m = keys(mine), t = keys(theirs);
@@ -309,16 +310,17 @@ var _catchUp;
 function catchUp(force) {
   clearTimeout(_catchUp);
   if (wiped()) return false;
-  var text = null;
-  try { text = localStorage.getItem(LS_KEY); } catch (e) {}
-  if (text === null || text === _seen) return true;
-  _had = true;
+  var text, list;
+  try { text = localStorage.getItem(LS_KEY); list = localStorage.getItem(IMG_KEY); } catch (e) { return true; }
+  if (text === null) text = _seen; else _had = true;
+  if (text === _seen && list === _imgSeen) return true;
   if (!force && busy()) {
     _catchUp = setTimeout(function () { catchUp(); }, 1500);
     return false;
   }
-  takeSettings(withStored(text));
-  _seen = text;
+  var next = withStored(text);   /* before takeImages() moves S.imgIdx */
+  if (list !== _imgSeen) { takeImages(imagesWithStored(list)); _imgSeen = list; _storeWarn = ''; }
+  takeSettings(next); _seen = text;
   applyQuotes();
   applyTheme();
   render();
@@ -329,6 +331,7 @@ function takeSettings(next) {
   var place = wxKey(), cats = S.cats;
   if (next.geoMode !== S.geoMode) WX_LABEL = '';
   Object.assign(S, next);
+  S.imgIdx = Math.max(0, Math.min(S.imgIdx, S.imgs.length - 1));
   if (S.cats !== cats) settleCats();
   if (wxKey() === place) return;
   /* By then the other tab has cached the forecast it fetched for the change. */
@@ -631,28 +634,60 @@ function dataToBlob(u) {
 
 function curImg() { return S.imgs[S.imgIdx] || null; }
 
-function saveImages(imgs) {
-  var meta = imgs.map(function (im) {
+function imgMeta(imgs) {
+  return imgs.map(function (im) {
     var o = { id: im.id, s: im.s, x: im.x, y: im.y };
     if (im.src) o.src = im.src;   /* legacy entry, blob not stored yet */
     return o;
   });
-  try { localStorage.setItem(IMG_KEY, JSON.stringify(meta)); _storeWarn = ''; }
-  catch (e) { _storeWarn = 'STORAGE FULL'; }
+}
+
+/* The image list in a stored text, or null when the text is damaged */
+function parseImages(text) {
+  try { return imgMeta(JSON.parse(text || '[]') || []); } catch (e) { return null; }
+}
+
+/* This tab's images, with what another tab has added, removed, or cropped since
+   _imgSeen taken from the stored text. */
+function imagesWithStored(text) {
+  var theirs = parseImages(text);
+  return theirs ? merge(parseImages(_imgSeen) || [], imgMeta(S.imgs), theirs) : S.imgs;
+}
+
+/* The image on screen stays there unless it is gone. */
+function takeImages(imgs) {
+  var on = curImg(), next = ids(imgs);
+  ids(S.imgs).forEach(function (id) { if (next.indexOf(id) < 0) dropUrl(id); });
+  S.imgs = imgs;
+  S.imgIdx = on && next.indexOf(on.id) >= 0 ? next.indexOf(on.id) : Math.max(0, Math.min(S.imgIdx, imgs.length - 1));
+  if (imgs.some(function (im) { return !imgSrc(im); })) loadBlobs();
+}
+
+function saveImages() {
+  if (wiped()) return;
+  try {
+    var now = localStorage.getItem(IMG_KEY);
+    if (now !== _imgSeen) takeImages(imagesWithStored(now));
+    var text = JSON.stringify(imgMeta(S.imgs));
+    localStorage.setItem(IMG_KEY, text);
+    if (localStorage.getItem(IMG_KEY) === text) _imgSeen = text;
+    _storeWarn = '';
+  } catch (e) { _storeWarn = 'STORAGE FULL'; }
 }
 
 function setImgs(imgs, idx) {
   var next = typeof idx === 'number' ? Math.max(0, Math.min(idx, imgs.length - 1)) : S.imgIdx;
-  setState({ imgs: imgs, imgIdx: imgs.length ? next : 0 }, function () {
-    saveImages(imgs); applyImage(); persist(); paint();
-  });
+  S.imgs = imgs;
+  S.imgIdx = imgs.length ? next : 0;
+  saveImages();   /* first, because it can bring in images from another tab */
+  render(); applyImage(); persist();
 }
 
 function loadImages() {
   var raw = null, readOk = true, stored = null;
   try { raw = localStorage.getItem(IMG_KEY); }
   catch (e) { readOk = false; raw = null; }
-  if (readOk) { try { stored = JSON.parse(raw || '[]') || []; } catch (e) { stored = null; } }
+  if (readOk) { _imgSeen = raw; stored = parseImages(raw); }
   if (stored === null) {
     /* Read or parse FAILED. A failure must never read as an empty store: leave
        every blob intact (no purge), surface the error, and retry next boot —
@@ -672,6 +707,10 @@ function loadImages() {
   setState({ imgs: stored, imgIdx: Math.min(idx, stored.length - 1) }, function () {
     applyImage(); persist();
   });
+  loadBlobs();
+}
+
+function loadBlobs() {
   idbAll(function (map) {
     if (map === null) {
       /* Store unreadable. Legacy entries still render from src; nothing on
@@ -706,7 +745,7 @@ function migrate(map) {
   });
   if (!pending) finish();
   function finish() {
-    if (dirty) saveImages(S.imgs);
+    if (dirty) saveImages();
     if (lost) _storeWarn = 'STORAGE ERROR';
     applyImage();
     if (S.trayOpen) renderTray();
@@ -717,6 +756,9 @@ function migrate(map) {
 function ingest(files) {
   var list = Array.prototype.slice.call(files || []).filter(function (f) { return /^image\//.test(f.type); });
   if (!list.length) return;
+  /* A tab that opens and finds no list clears the store, so the list is there
+     before the first image is. */
+  if (_imgSeen === null) saveImages();
   var pending = list.length, added = [], warn = '';
   list.forEach(function (f) {
     var id = 'i' + Date.now() + Math.random().toString(36).slice(2, 6);
@@ -2931,7 +2973,9 @@ function boot() {
   window.addEventListener('paste', handlePaste);
 
   /* A sleeping tab can miss a storage event, so it also looks when it is back. */
-  window.addEventListener('storage', function (e) { if (e.key === null || e.key === LS_KEY) catchUp(); });
+  window.addEventListener('storage', function (e) {
+    if (e.key === null || e.key === LS_KEY || e.key === IMG_KEY) catchUp();
+  });
   window.addEventListener('pageshow', function () { catchUp(); });
   document.addEventListener('visibilitychange', function () { if (!document.hidden) catchUp(); });
 

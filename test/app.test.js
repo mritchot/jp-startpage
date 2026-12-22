@@ -15,6 +15,7 @@ const APP = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8')
   .replace(/\}\)\(\);\s*$/, 'window.peek = function (name) { return eval(name); };\n})();');
 
 const LS = 'jp-startpage-v1';
+const IMAGES = 'jp-startpage-images-v1';
 const QUOTES = 'jp-startpage-quotes-v1';
 
 const copy = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
@@ -303,17 +304,43 @@ for (const asleep of [false, true]) {
     assert.deepEqual(copy(a.peek('record')()), b.json(LS));
   });
 
+  test(older + ' keeps the images that a newer tab has added, and none that it removed', async () => {
+    const b = new Browser(), a = await b.open();
+    const drop = a.addImages('one.png', 'two.png', 'three.png');
+    const c = await b.open();   /* before the first image is stored */
+    await drop;
+    c.emit('visibilitychange');
+    a.press('Config');
+    a.press('Image 3');
+    a.asleep = asleep;
+    await c.addImages('four.png');
+    c.press('Config');
+    c.press('Image 1');
+    c.press('Delete image');
+    await settle();
+    a.press('Zoom in');
+    await settle();
+    const list = b.json(IMAGES);
+    assert.deepEqual(list.map((im) => im.s), asleep ? [1, 1.1, 1] : [1.1, 1, 1]);   /* asleep it still shows three.png */
+    assert.equal(a.peek('curImg')().s, 1.1);
+    assert.deepEqual([...b.blobs.keys()], list.map((im) => im.id));
+    assert.deepEqual(copy(a.peek('S').imgs), list);
+    assert.ok(a.peek('S').imgs.every((im) => a.peek('imgSrc')(im)), 'every image has its picture');
+  });
+
   test(older + ' starts over after RESET DEFAULTS in another, and writes nothing back', async () => {
     const b = new Browser({ protocol: 'chrome-extension:' }), a = await b.open();
     a.press('Config');
     a.press('GIST');
     a.type('gtoken', 'made-up');
+    await a.addImages('one.png');
     a.asleep = asleep;
     const c = await b.open();
     c.press('Config');
     c.press('RESET DEFAULTS');
     await settle();
     a.press('Next quote');
+    await a.addImages('two.png');
     b.now += 86400000;
     await b.wait(2000);
     assert.deepEqual([...b.store.keys()], []);
@@ -448,15 +475,18 @@ test('a tab runs without working storage', async () => {
     tab.press('Config');
     tab.press('Add panel');
     tab.press('Next quote');
+    await tab.addImages('one.png');
+    await tab.addImages('two.png');
     b.now += 86400000;
     await b.wait(2000);
-    assert.deepEqual([tab.peek('S').cats.length, tab.reloads], [8, 0]);
+    assert.deepEqual([tab.peek('S').cats.length, tab.peek('S').imgs.length, tab.reloads], [8, 2, 0]);
   }
 });
 
 test('a stored record is checked before use', async () => {
   const b = new Browser(), tab = await b.open(), good = b.json(LS);
-  const some = { greets: null, bands: 5, boxH: '9', unit: 'K', cats: [{}, { id: 'q' }, { id: 'q', links: 5 }] };
+  await tab.addImages('one.png');
+  const some = { greets: null, bands: 5, boxH: '9', unit: 'K', imgIdx: 9, cats: [{}, { id: 'q' }, { id: 'q', links: 5 }] };
   for (const bad of [some, { ...some, theme: 'x' }, [], 5, null]) {
     b.store.set(LS, JSON.stringify(bad));
     tab.emit('visibilitychange');
@@ -465,7 +495,7 @@ test('a stored record is checked before use', async () => {
       assert.deepEqual([now.greets, now.bands, now.theme, now.boxH, now.unit],
         [good.greets, good.bands, good.theme, good.boxH, good.unit]);
       if (bad && bad.cats) assert.equal(new Set(now.cats.map((c) => c.id)).size, 3);
-      assert.ok(now.cats.length);
+      assert.ok(now.cats.length && t.peek('curImg')());
       if (t !== tab) b.close(t);
     }
   }
