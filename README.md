@@ -28,7 +28,7 @@ Needs Firefox 142 or later.
 
 ### Other Chromium browsers
 
-The Chrome build runs on Edge, Brave and Vivaldi.
+The Chrome build runs on Edge, Brave, and Vivaldi.
 
 **Edge**
 
@@ -88,9 +88,9 @@ See the QUOTES section below.
 
 The dropdown picks which panel you are editing; `＋` adds one and `×` deletes. Below that, the panel's name and its hotkey letter.
 
-The list underneath is that panel's links. Click a row to edit its label, hotkey and URL, then press Enter or `✓` to close it. Drag a row to reorder it, and `×` removes it. The bottom row adds a link: label, hotkey, URL.
+The list underneath is that panel's links. Click a row to edit its label, hotkey, and URL, then press Enter or `✓` to close it. Drag a row to reorder it, and `×` removes it. The bottom row adds a link: label, hotkey, URL.
 
-The hotkey is highlighted inside the label as `/g/mail`, and leaving it blank uses the label's first letter. A hotkey used twice in one panel turns red to warn you to change it. Panels themselves reorder by dragging them in the main rail.
+The hotkey is highlighted inside the label as `/g/mail`, and leaving it blank uses the label's first character from A to Z or 0 to 9. A hotkey used twice in one panel turns red to warn you to change it. Panels themselves reorder by dragging them in the main rail.
 
 **07 IMAGE · 画像**
 
@@ -150,15 +150,15 @@ Each browser keeps its own settings. `11 SYNC` offers two ways to share one setu
 
 ### PROFILE
 
-Profile sync uses the browser's extension storage, which Chrome and Firefox replicate across a signed-in profile. Turn it on, and every machine running the extension under that profile syncs.
+Profile sync uses the browser's extension storage, which Chrome and Firefox replicate across a signed-in profile. Every machine that should share the setup needs it turned on.
 
-Switch `PROFILE SYNC` on. From then on, a change saves with approximately a two second delay, and a change made elsewhere pulls. `PUSH` and `PULL` force either direction.
+Switch `PROFILE SYNC` on. If the profile already holds a setup that this machine has not synced, that setup replaces the one on this machine. If your browser has not brought that setup here yet, the two are combined. From then on, a change saves with approximately a two second delay, and a change made elsewhere pulls. `PUSH` and `PULL` force either direction.
 
 The line under the buttons indicates status:
 
 `OFF`
 
-Sync is off and settings stay on this machine.
+Sync is off. Settings stay on this machine unless you press `PUSH`.
 
 `ON · NOTHING SAVED YET`
 
@@ -204,7 +204,7 @@ The browser rejected the write, most often because its own sync storage is full.
 
 You pressed a button where there is no extension storage.
 
-Profile sync needs the extension. A copy opened from disk has no extension storage, reports `UNAVAILABLE`, and answers `EXTENSION ONLY` if you press the buttons. Use the export file there instead. Chrome needs you signed in with sync on. Firefox needs a Firefox Account with **Add-ons** ticked in `about:preferences` → Sync.
+Profile sync needs the extension. A copy opened from disk has no extension storage, reports `UNAVAILABLE`, and answers `EXTENSION ONLY` if you press the buttons. Use the export file there instead. Chrome needs you signed in with sync on. Firefox needs a Mozilla account with **Add-ons** ticked in `about:preferences` → Account and sync.
 
 Storage is capped at 100 KB. A setup past that reports `TOO LARGE TO SYNC` and nothing is written. Images are never included.
 
@@ -246,9 +246,9 @@ The ID is wrong, or the gist holds no `jp-startpage.json`.
 
 `FAILED`
 
-The request did not complete, usually the network.
+The request did not complete, a `PUSH` got no answer within 20 seconds, or the gist holds no usable setting.
 
-**The token never leaves the browser you typed it into.** It is excluded from both synced payloads and from the `10 CONFIG` export. Treat the ID as semi-private and type it into each browser by hand. Images do not sync on either path.
+**The token goes only to GitHub.** It is excluded from both synced payloads and from the `10 CONFIG` export. Treat the ID as semi-private and type it into each browser by hand. Images do not sync on either path.
 
 Use the extension for gist sync. It stores the token in plain localStorage, which anyone with access to that browser profile can read. A hosted copy or a copy opened from disk never stores the token, so you paste it again each time you open the page.
 
