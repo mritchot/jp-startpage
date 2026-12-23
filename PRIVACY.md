@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**JP-Startpage** · last updated 23 December 2026
+**JP-Startpage** · last updated 24 December 2026
 
 JP-Startpage has no server, no accounts, and no analytics. The developer
 receives nothing.
@@ -98,6 +98,9 @@ token that you paste in for gist sync, which goes only to GitHub.
 
 Your data is never sold, never transferred to third parties for unrelated
 purposes, and never used to assess creditworthiness or for lending.
+
+The use of user data by this extension complies with the Chrome Web Store User
+Data Policy, including the Limited Use requirements.
 
 ## Removing your data
 
