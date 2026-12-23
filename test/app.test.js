@@ -1301,6 +1301,28 @@ test('the newest PUSH says which gist is used', async () => {
   assert.deepEqual(id(), ['', '']);
 });
 
+test('two tabs that each make a gist keep the one of the newer PUSH', async () => {
+  for (const order of [['older', 'newer'], ['newer', 'older']]) {
+    const answer = {};
+    const b = new Browser({ fetch: (url) => new Promise((done) => {
+      if (url.startsWith('https://api.github.com/')) answer[answer.older ? 'newer' : 'older'] = (id) => done(Response.json({ id }));
+    }) });
+    const tabs = [await b.open(), await b.open()];
+    for (const tab of tabs) {
+      tab.press('Config');
+      tab.press('GIST');
+      tab.type('gtoken', 'made-up');
+      tab.press('PUSH');
+      await b.wait(600);
+    }
+    for (const id of order) {
+      answer[id](id);
+      await b.wait(1000);
+    }
+    assert.deepEqual([b.json(LS).gistId, ...tabs.map((tab) => tab.field('gid').value)], ['newer', 'newer', 'newer']);
+  }
+});
+
 /* a tab whose gist holds content, with everything filled in for a PULL */
 async function withGist(content, opt) {
   const b = new Browser({ fetch: async (url) => (url.startsWith('https://api.github.com/')

@@ -1861,8 +1861,9 @@ function syncErr(status) {
 
 /* The PUSH that waits for GitHub, for 20 s at most. One that creates the gist runs on
    after that, because its id comes only with the answer, and the next one would create
-   another. An id that comes so late holds until a newer PUSH brings its own. */
-var _syncPushing = null, _lateId = '';
+   another. An id that has come in by then stays, unless an older PUSH brought it, here
+   or in another tab. So LAST SYNC is the time of the press. */
+var _syncPushing = null;
 
 function syncPush() {
   if (_syncPushing) return;
@@ -1872,7 +1873,7 @@ function syncPush() {
   var body = { description: 'jp-startpage config', files: {} };
   body.files[SYNC_FILE] = { content: JSON.stringify(exportable(), null, 1) };
   if (!id) body.public = false;          /* secret gist on first push */
-  var push = _syncPushing = {}, ctl = new AbortController();
+  var push = _syncPushing = {}, ctl = new AbortController(), was = S.syncAt, at = Date.now();
   function done(msg) { if (_syncPushing === push) { _syncPushing = null; syncFlash(msg); } }
   syncFlash('···', false);
   setTimeout(function () { if (id) ctl.abort(); done('FAILED'); }, 20000);
@@ -1881,8 +1882,8 @@ function syncPush() {
     .then(function (r) { if (!r.ok) throw r.status; return r.json(); })
     .then(function (j) {
       var late = _syncPushing !== push, now = String(S.gistId || '').trim();
-      if (!id && (!now || !late && now === _lateId)) { S.gistId = j.id; if (late) _lateId = j.id; }
-      S.syncAt = Date.now();
+      if (!id && (!now || !late && S.syncAt !== was && S.syncAt < at)) S.gistId = j.id;
+      if (S.syncAt === was || S.syncAt < at) S.syncAt = at;
       persist();
       if (!late) done('PUSHED');
       else if (S.trayOpen) renderTray();
