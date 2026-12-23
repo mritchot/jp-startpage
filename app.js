@@ -3149,7 +3149,7 @@ function renderTray() {
   var foot = h('div', { c: 'foot' }, [
     h('span', { t: 'ESC TO CLOSE' }),
     h('span', { c: 'reset', t: 'RESET DEFAULTS', btn: 1, a: { 'data-k': 'reset' }, on: { click: function () {
-      if (!window.confirm('Reset every panel, link and setting to defaults?')) return;
+      if (!window.confirm('Reset every panel, link, and setting to defaults?')) return;
       _leaving = true;   /* nothing saves again before the reload */
       try { [LS_KEY, IMG_KEY, WX_KEY, Q_KEY, PS_KEY].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
       /* Wait for the blob store to clear, but never let a hung open leave
