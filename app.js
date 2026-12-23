@@ -265,10 +265,12 @@ function alike(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
 
 /* Three-way merge. A value that one side changed since base wins over the
    other side's old one. Where both changed it, lists merge item by item and
-   objects key by key, and anything else stays as it is here. */
+   objects key by key, and anything else stays as it is here. What base does not
+   have at all is new on both sides. */
 function merge(base, mine, theirs) {
   if (alike(mine, base)) return theirs;
   if (alike(theirs, base) || alike(theirs, mine)) return mine;
+  if (base === undefined) base = Array.isArray(mine) ? [] : {};
   var all = [base, mine, theirs];
   if (all.every(Array.isArray)) return mergeList(base, mine, theirs);
   if (!all.every(function (o) { return o && typeof o === 'object' && !Array.isArray(o); })) return mine;
@@ -1565,6 +1567,11 @@ function cfgImportFile(file) {
  * Both browsers cap an item at 8,192 bytes and the whole area at 102,400, so
  * the payload is sliced across numbered items. Chrome also rate-limits writes
  * to 120 a minute, which the debounce below stays well clear of.
+ *
+ * Both replicate item by item. When two machines have changed an item before
+ * they sync, the value that reached the account first replaces the other one.
+ * A write can therefore vanish after it was accepted, and pmeta says what the
+ * stored setup contains.
  * ------------------------------------------------------------------ */
 /* Both quotas are enforced in UTF-8 bytes of the JSON-encoded value: CJK text
    costs up to three bytes per character and a control character six, so chunks
@@ -1572,23 +1579,27 @@ function cfgImportFile(file) {
 var PS_ITEM = 7600;
 var PS_MAX = 100000;
 var PS_DEBOUNCE = 2500;
+var PS_WAIT = 600000;    /* before another machine's unreadable setup is written over */
+var PS_LOG = 300000;     /* characters of earlier setups that PS_KEY may hold */
+var PS_PAST = 40;        /* IDs of earlier setups that go with each setup */
 var _psWrite, _psRev = '', _psMsg = '';
+var _psId = 'm' + Math.random().toString(36).slice(2, 8);
 
 var PS_ENC = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
 function psUtf8(s) { return PS_ENC ? PS_ENC.encode(s).length : s.length * 3; }
 
-function psSlice(raw) {
+function psSlice(raw, max) {
   var out = [], i = 0, take, bytes, next;
   while (i < raw.length) {
-    take = Math.min(raw.length - i, PS_ITEM);
+    take = Math.min(raw.length - i, max);
     for (;;) {
       if (take > 1) {
         var c = raw.charCodeAt(i + take - 1);
         if (c >= 0xD800 && c < 0xDC00) take--;   /* never split a surrogate pair */
       }
       bytes = psUtf8(JSON.stringify(raw.slice(i, i + take)));
-      if (bytes <= PS_ITEM || take <= 1) break;
-      next = Math.floor(take * PS_ITEM / bytes);
+      if (bytes <= max || take <= 1) break;
+      next = Math.floor(take * max / bytes);
       take = next < take ? next : take - 1;
     }
     out.push(raw.slice(i, i + take));
@@ -1597,9 +1608,8 @@ function psSlice(raw) {
   return out;
 }
 
-/* True while a payload from the profile is being applied, and while a push
-   records its own result. Both write to localStorage, and persist() is what
-   queues a push — without this, a push would schedule the next one forever. */
+/* True while psNote() saves what it recorded. persist() is what queues a push, so
+   without this, a push would schedule the next one forever. */
 var _psApplying = false;
 function psQuiet(fn) {
   _psApplying = true;
@@ -1633,10 +1643,10 @@ function psDo(method, arg, cb) {
     var r = a[method](arg, function (v) {
       var api = psApi();
       var err = api && api.runtime && api.runtime.lastError;
-      one(err ? null : (v === undefined ? true : v));
+      one(err ? null : (v == null ? true : v));   /* Firefox answers a write with null */
     });
     if (r && typeof r.then === 'function') {
-      r.then(function (v) { one(v === undefined ? true : v); }, function () { one(null); });
+      r.then(function (v) { one(v == null ? true : v); }, function () { one(null); });
     }
   } catch (e) { one(null); }
 }
@@ -1661,56 +1671,121 @@ function psGet(cb) {
   psDo('get', null, function (all) { cb(all && typeof all === 'object' ? all : null); });
 }
 
+/* The setup in the profile. One with parts missing or mixed is still known whole
+   where it is on record. */
 function psUnpack(all) {
-  var raw = psRaw(all);
-  if (raw === null) return null;
-  try {
-    var o = JSON.parse(raw);
-    if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
-    return { cfg: o, meta: all.pmeta };
-  } catch (e) { return null; }
+  var o = null, meta = all.pmeta;
+  try { o = JSON.parse(psRaw(all)); } catch (e) {}
+  if (o && typeof o === 'object' && !Array.isArray(o)) return { cfg: o, meta: meta };
+  var e = meta && psRecord().log.find(function (e) { return e.rev === meta.rev; });
+  return e ? { cfg: e.cfg, meta: meta, torn: true } : null;
 }
 
+/* The stored text, or null when parts are missing or belong to two setups. An
+   earlier version leaves no sum, but it cuts a text always in the same places. */
 function psRaw(all) {
-  if (!all || !all.pmeta || !all.pmeta.n) return null;
-  var raw = '';
-  for (var i = 0; i < all.pmeta.n; i++) {
+  var meta = all.pmeta, parts = [], i;
+  if (!meta || !meta.n) return null;
+  for (i = 0; i < meta.n; i++) {
     if (typeof all['p' + i] !== 'string') return null;
-    raw += all['p' + i];
+    parts.push(all['p' + i]);
   }
-  return raw;
+  var raw = parts.join('');
+  return (meta.sum === undefined ? alike(psSlice(raw, PS_ITEM), parts) : meta.sum === psSum(raw)) ? raw : null;
+}
+function psSum(raw) {
+  for (var h = 0, i = 0; i < raw.length; i++) h = (h * 31 + raw.charCodeAt(i)) | 0;
+  return h;
 }
 
-/* The setup as this machine last wrote it to the profile or took it from there.
-   What differs from it here is a change of this machine's own. An earlier
-   version moves profileAt without it, so it counts only while the two agree. */
-function psBase() {
+/* While sync is on, PS_KEY holds a name for this machine, a log of the setups it
+   has written to the profile or taken from there, newest first, and the IDs of
+   the setups that are part of the one here. An earlier version moves profileAt
+   without it, so it counts only while the two agree. */
+function psRecord() {
   try {
-    var b = JSON.parse(localStorage.getItem(PS_KEY));
-    if (b.cfg && b.at === S.profileAt) return b.cfg;
+    var rec = JSON.parse(localStorage.getItem(PS_KEY));
+    if (rec.log[0].at === JSON.parse(localStorage.getItem(LS_KEY)).profileAt) return rec;
   } catch (e) {}
-  return null;
+  return { id: _psId, log: [], was: [] };
 }
-function psNote(at, cfg) {
-  S.profileAt = at;
+function psNote(meta, cfg) {
+  var rec = psRecord(), log = rec.log, on = false;
+  S.profileAt = meta.at;
   psQuiet(persist);
-  if (_leaving) return;
-  try { localStorage.setItem(PS_KEY, JSON.stringify({ at: at, cfg: cfg })); } catch (e) {}
+  /* another tab may have turned sync off */
+  try { on = JSON.parse(localStorage.getItem(LS_KEY)).profileSync; } catch (e) {}
+  if (_leaving || !on || log.length && log[0].rev === meta.rev) return;
+  log.unshift({ rev: meta.rev, at: meta.at, has: psHas(meta), cfg: cfg });
+  rec.was = psPast(rec.was, meta);
+  /* the newer half stays whole, and the older one thins out down to its last */
+  while (log.length > 2 && JSON.stringify(log).length > PS_LOG) {
+    log.splice(-2 - Math.floor(Math.random() * (log.length / 2 - 1)), 1);
+  }
+  try { localStorage.setItem(PS_KEY, JSON.stringify(rec)); } catch (e) {}
+}
+
+/* What a setup contains: for each machine, the time of its newest write in it.
+   An earlier version says nothing of this. Its setups pass for the writes of one
+   machine, named old, that had seen whatever was written before. */
+function psHas(meta) { return meta.has || { old: meta.at }; }
+function psWithin(a, b) { return Object.keys(a).every(function (id) { return a[id] <= b[id]; }); }
+function psKnown(log) {
+  var all = {};
+  log.forEach(function (e) {
+    Object.keys(e.has).forEach(function (id) { all[id] = Math.max(all[id] || 0, e.has[id]); });
+  });
+  return all;
+}
+
+/* The same as IDs of setups, oldest first. They go back only so far, but they stay
+   right when two machines have one name, as after a copy of a browser profile. */
+function psPast(was, meta) {
+  return was.concat(meta.was || [], meta.rev).sort()
+    .filter(function (rev, i, all) { return rev !== all[i - 1]; }).slice(-PS_PAST);
+}
+/* Whether a setup with these IDs and times contains the setup e */
+function psHolds(was, has, e) {
+  return was.length < PS_PAST || e.rev >= was[0] ? was.indexOf(e.rev) >= 0 : psWithin(psHas(e), has);
+}
+
+/* The last setup that this machine and the one in the profile have in common.
+   What differs from it on one side was changed there. */
+function psBase(got, mine, theirs) {
+  var rec = psRecord(), log = rec.log, meta = got.meta, has = psHas(meta);
+  if (!log.length) return meta.at > S.profileAt ? mine : theirs;   /* the newer side wins as a whole */
+  /* an earlier setup that the browser has put back holds nothing new */
+  if (log.some(function (e) { return e.rev === meta.rev; })) return theirs;
+  if (meta.has && psHolds(rec.was, psKnown(log), meta)) return theirs;
+  var e = log.find(function (e) {
+    return psHolds(meta.was || [], has, e) || e.at <= has.old && !(e.has.old >= has.old);
+  });
+  return tidy(e ? e.cfg : defaults(), mine);
 }
 
 /* Writes the setup here over the one in all, which was just read */
 function psWrite(all, loud) {
-  var raw = JSON.stringify(exportable());
+  var raw = JSON.stringify(exportable()), rec = psRecord(), now = Date.now();
+  /* PUSH replaces what is stored, so no machine may bring that back */
+  var has = psKnown(loud && all.pmeta ? rec.log.concat({ has: psHas(all.pmeta) }) : rec.log);
   /* Identical content is not worth a write, and refusing it is what stops two
      machines trading rewrites of the same setup until the rate limit bites. */
   if (psRaw(all) === raw) {
-    psNote(all.pmeta.at, exportable());
+    psNote(all.pmeta, exportable());
     if (loud) psFlash('ALREADY SAVED'); else if (S.trayOpen) renderTray();
     return;
   }
-  var body = {}, chunks = psSlice(raw);
+  has[rec.id] = Math.max(now, (has[rec.id] || 0) + 1);
+  Object.keys(has).sort(function (a, b) { return has[b] - has[a]; }).slice(100)
+    .forEach(function (id) { delete has[id]; });
+  /* Every write cuts the text in other places, so that all its parts are new. When
+     two machines write at once, one setup then wins in every part. */
+  var body = {}, chunks = psSlice(raw, PS_ITEM - Math.floor(Math.random() * 600));
   chunks.forEach(function (c, i) { body['p' + i] = c; });
-  body.pmeta = { n: chunks.length, at: Date.now(), rev: 'r' + Date.now() + Math.random().toString(36).slice(2, 6) };
+  body.pmeta = {
+    n: chunks.length, at: now, rev: 'r' + now + Math.random().toString(36).slice(2, 6), sum: psSum(raw), has: has,
+    was: loud && all.pmeta ? psPast(rec.was, all.pmeta) : rec.was
+  };
   if (psBytes(body) > PS_MAX) { psFlash('TOO LARGE TO SYNC'); return; }
 
   /* A shorter payload must not leave the old tail behind. The write itself empties
@@ -1721,13 +1796,13 @@ function psWrite(all, loud) {
     if (/^p\d+$/.test(k) && body[k] === undefined) { stale.push(k); body[k] = ''; }
   });
   var done = function () {
-    psNote(body.pmeta.at, JSON.parse(raw));
     if (loud) psFlash('PUSHED'); else if (S.trayOpen) renderTray();
   };
   /* before the write: storage.onChanged fires in the writing context too */
   _psRev = body.pmeta.rev;
   psDo('set', body, function (ok) {
     if (!ok) { psFlash('SYNC REFUSED THE WRITE'); return; }
+    psNote(body.pmeta, JSON.parse(raw));   /* before the tail goes, because another tab may save by then */
     if (stale.length) psDo('remove', stale, done); else done();
   });
 }
@@ -1755,6 +1830,8 @@ function psPush() {
   psGet(function (all) {
     if (all === null) { psFlash('FAILED'); return; }
     catchUp(true);
+    var got = psUnpack(all);
+    if (got) psNote(got.meta, got.cfg);
     psWrite(all, true);
   });
 }
@@ -1766,15 +1843,18 @@ function psPull() {
     if (!got) { psFlash('NOTHING STORED'); return; }
     catchUp(true);
     psTake(tidy(got.cfg, exportable()));
-    psNote(got.meta.at, got.cfg);
+    psNote(got.meta, got.cfg);
     psFlash('PULLED');
   });
 }
 
-/* Another machine wrote, or another tab did. Skip our own echo. */
+/* Another machine wrote, or another tab did. Skip our own echo. A part that
+   changes alone may leave the setup mixed, or it may be the end of a tail. */
 function psRemote(changes, area) {
-  if (area !== 'sync' || !changes || !changes.pmeta || !changes.pmeta.newValue) return;
-  if (changes.pmeta.newValue.rev !== _psRev) psReconcile();
+  if (area !== 'sync' || !changes) return;
+  var meta = (changes.pmeta || {}).newValue;
+  if (!changes.pmeta) psQueue();
+  else if (meta && meta.rev !== _psRev) psReconcile();
 }
 
 function psWatch() {
@@ -1793,24 +1873,24 @@ function psReconcile() {
     if (all === null) return;   /* a failed read must not be mistaken for empty storage */
     if (!catchUp()) { psQueue(); return; }
     if (!S.profileSync) return;   /* another tab has turned it off */
-    var got = psUnpack(all), base = psBase();
+    var got = psUnpack(all), meta = all.pmeta;
     if (!got) {
-      /* Nothing stored yet, or a setup with parts missing. That one is damaged or
-         still arriving, so it is written over only where it was known whole. */
-      if (all.pmeta ? all.pmeta.at === S.profileAt : !all.p0) psWrite(all);
+      /* Nothing stored yet, or a setup that is damaged or still arriving. A machine
+         that has it on record makes it whole again, so the others wait before they
+         write theirs over it. */
+      if (meta ? meta.at === S.profileAt || Math.abs(Date.now() - meta.at) > PS_WAIT : !all.p0) psWrite(all);
       return;
     }
     var mine = tidy(exportable(), exportable()), theirs = tidy(got.cfg, mine);
-    /* without a base, the newer side wins as a whole */
-    base = base ? tidy(base, mine) : got.meta.at > S.profileAt ? mine : theirs;
-    var next = takeOver(exportable(), base, theirs), checked = tidy(next, next);
+    var next = takeOver(exportable(), psBase(got, mine, theirs), theirs), checked = tidy(next, next);
     if (!alike(checked, mine)) {
       if (busy()) { psQueue(); return; }
       psTake(next);
       psFlash('UPDATED');
     }
-    psNote(got.meta.at, got.cfg);
-    if (!alike(checked, theirs)) psWrite(all);
+    psNote(got.meta, got.cfg);
+    if (got.torn || !alike(checked, theirs)) psWrite(all);
+    else if (S.trayOpen && !busy()) renderTray();
   });
 }
 
@@ -3044,11 +3124,9 @@ function renderTray() {
       h('div', { c: 'row' }, [
         btn(S.profileSync ? 'PROFILE SYNC ON' : 'PROFILE SYNC OFF', function () {
           if (!live) { psFlash('EXTENSION ONLY'); return; }
-          var on = !S.profileSync;
-          set({ profileSync: on });
-          if (!on) return;
-          /* What changed while sync was off stayed here on purpose, so the newer
-             side wins as a whole. */
+          set({ profileSync: !S.profileSync });
+          /* What changes while sync is off stays here on purpose, so the newer side
+             wins as a whole when it is on again. */
           try { localStorage.removeItem(PS_KEY); } catch (e) {}
           psReconcile();
         }, { k: 'profileSync', f: 1 })

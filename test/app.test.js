@@ -115,7 +115,8 @@ function idb(b) {
 
 /* The extension's sync storage, which one account shares between its machines.
    refuse(method, arg) picks calls that fail. Listeners hear of a write before
-   the page that made it gets its callback. */
+   the page that made it gets its callback. The answer to a write is null, as in
+   Firefox. */
 class Profile {
   constructor() { Object.assign(this, { items: {}, reads: 0, writes: 0, listeners: [], refuse: () => false }); }
   get setup() {
@@ -144,8 +145,8 @@ class Profile {
       onChanged: { addListener: (fn) => this.listeners.push({ tab, fn }) },
       sync: {
         get: call('get', () => { this.reads++; return copy(this.items); }),
-        set: call('set', (items) => { this.writes++; this.change(items); }),
-        remove: call('remove', (keys) => { this.change(Object.fromEntries(keys.map((k) => [k, undefined]))); })
+        set: call('set', (items) => { this.writes++; this.change(items); return null; }),
+        remove: call('remove', (keys) => { this.change(Object.fromEntries(keys.map((k) => [k, undefined]))); return null; })
       }
     } };
   }
@@ -290,6 +291,12 @@ async function syncOn(b) {
   await b.wait(3000);
   return tab;
 }
+
+/* What the browser does to a machine's own storage when another setup was first in
+   the account. Most tests need no such step, because their machines share one. */
+const replace = (profile, items) => {
+  profile.change({ ...Object.fromEntries(Object.keys(profile.items).map((k) => [k, undefined])), ...copy(items) });
+};
 
 /* ------------------------------------------------------------------ *
  * two tabs
@@ -1441,7 +1448,7 @@ test('a setup in few parts replaces one in many that fills the storage', async (
   const profile = new Profile(), b = machine(profile), tab = await syncOn(b);
   const raw = JSON.stringify({ ...profile.setup, quoteCustom: 'q'.repeat(90000) }), items = {};
   for (let i = 0; i * 4000 < raw.length; i++) items['p' + i] = raw.slice(i * 4000, (i + 1) * 4000);
-  items.pmeta = { ...profile.items.pmeta, n: Object.keys(items).length, at: b.now, rev: 'far' };
+  items.pmeta = { n: Object.keys(items).length, at: b.now, rev: 'far', sum: tab.peek('psSum')(raw), has: { far: b.now } };
   profile.change(items);
   await b.wait(3000);
 
@@ -1534,6 +1541,192 @@ test('what an earlier version has synced is taken as it stands', async () => {
   assert.equal(profile.setup.clock24, false);
 });
 
+test('what two machines save before their browsers sync is kept on both', async () => {
+  const here = new Profile(), there = new Profile(), b = machine(here), c = machine(there);
+  const tab = await syncOn(b);
+  replace(there, here.items);
+  const far = await syncOn(c);
+  tab.type('greeting', 'one');
+  tab.press('Add panel');
+  far.type('city', 'OSLO');
+  far.press('Delete panel');
+  await b.wait(3000);
+  await c.wait(3000);
+  replace(here, there.items);
+  await b.wait(3000);
+  replace(there, here.items);
+  await c.wait(3000);
+  for (const setup of [here.setup, copy(tab.peek('S')), copy(far.peek('S'))]) {
+    assert.deepEqual([setup.greeting, setup.city], ['one', 'OSLO']);
+    assert.match(names(setup.cats), /^forums.* new panel$/);
+  }
+  assert.deepEqual([here.writes, there.writes], [3, 1]);
+
+  tab.type('greeting', 'two');   /* a later change replaces those, also when another one crosses it */
+  tab.press('Delete panel');
+  far.type('city', 'PARIS');
+  await b.wait(3000);
+  await c.wait(3000);
+  replace(here, there.items);
+  await b.wait(3000);
+  assert.deepEqual([here.setup.greeting, here.setup.city], ['two', 'PARIS']);
+  assert.doesNotMatch(names(here.setup.cats), /new panel/);
+});
+
+test('a setup from an earlier version and a fast clock hides no later change', async () => {
+  const here = new Profile(), there = new Profile(), b = machine(here), c = machine(there), tab = await syncOn(b);
+  here.change({ pmeta: { n: 1, at: b.now + 3600000, rev: 'old' } });   /* 1.3.3 writes no more than this */
+  await b.wait(3000);
+  replace(there, here.items);
+  const far = await syncOn(c);
+  tab.type('greeting', 'one');
+  far.type('city', 'OSLO');
+  [tab, far].forEach((t) => t.blur());
+  await b.wait(3000);
+  await c.wait(3000);
+  replace(here, there.items);
+  await b.wait(3000);
+  assert.deepEqual([here.setup.greeting, here.setup.city], ['one', 'OSLO']);
+});
+
+test('an earlier setup that the browser puts back undoes nothing', async () => {
+  const profile = new Profile(), b = machine(profile);
+  let tab = await syncOn(b);
+  const old = copy(profile.items);
+  for (const city of ['OSLO', 'PARIS']) {
+    tab.type('city', city);
+    tab.press('Delete panel');
+    await b.wait(3000);
+  }
+  b.close(tab);
+  replace(profile, old);
+  tab = await b.open();
+  for (const setup of [profile.setup, copy(tab.peek('S'))]) assert.deepEqual([setup.city, setup.cats.length], ['PARIS', 5]);
+});
+
+test('two machines that turn sync on before their browsers sync keep both setups', async () => {
+  const here = new Profile(), there = new Profile(), b = machine(here), c = machine(there);
+  const tab = await b.open(), far = await syncOn(c);
+  tab.press('Config');
+  tab.type('city', 'OSLO');
+  tab.press('Delete panel');
+  tab.press('PROFILE SYNC OFF');
+  far.type('greeting', 'from afar');
+  far.blur();
+  await b.wait(3000);
+  await c.wait(3000);
+  replace(here, there.items);
+  await b.wait(3000);
+  replace(there, here.items);
+  await c.wait(3000);
+  for (const setup of [here.setup, copy(tab.peek('S')), copy(far.peek('S'))]) {
+    assert.deepEqual([setup.city, setup.greeting, setup.cats.length], ['OSLO', 'from afar', 6]);
+  }
+});
+
+test('two machines that got a panel from one file keep the links of both', async () => {
+  const here = new Profile(), there = new Profile(), b = machine(here), c = machine(there);
+  const tab = await b.open(), far = await c.open();
+  for (const [t, name] of [[tab, 'near'], [far, 'far']]) {
+    const links = ['one', name].map((label) => ({ label, key: '', url: 'https://' + label + '.example' }));
+    await t.importFile({ cats: [{ id: 'shared', name: 'shared', key: 's', links }] });
+    t.press('Config');
+    t.press('PROFILE SYNC OFF');
+  }
+  await b.wait(3000);
+  await c.wait(3000);
+  replace(here, there.items);
+  await b.wait(3000);
+  replace(there, here.items);
+  await c.wait(3000);
+  for (const setup of [here.setup, tab.peek('S'), far.peek('S')]) assert.equal(names(setup.cats[0].links), 'one near far');
+});
+
+test('a copy of a browser profile on another machine undoes nothing', async () => {
+  const here = new Profile(), there = new Profile(), b = machine(here), c = machine(there), tab = await syncOn(b);
+  replace(there, here.items);
+  c.store = new Map(b.store);
+  const far = await c.open();
+  far.press('Config');
+  far.type('city', 'OSLO');
+  await c.wait(3000);
+  b.now += 60000;
+  for (const label of ['one', 'two']) {   /* each of the two saves something that the other has not got */
+    tab.type('greeting', label);
+    tab.press('Add panel');
+    await b.wait(3000);
+  }
+  replace(there, here.items);
+  far.blur();
+  await c.wait(3000);
+  replace(here, there.items);
+  tab.blur();
+  await b.wait(3000);
+  for (const setup of [here.setup, copy(tab.peek('S')), copy(far.peek('S'))]) {
+    assert.deepEqual([setup.greeting, setup.city, setup.cats.length], ['two', 'OSLO', 9]);
+  }
+});
+
+test('a machine that was away for many saves keeps its own change and takes the others', async () => {
+  const here = new Profile(), there = new Profile(), b = machine(here), c = machine(there), tab = await syncOn(b);
+  replace(there, here.items);
+  const far = await syncOn(c);
+  far.type('city', 'OSLO');
+  await c.wait(3000);
+  tab.press('Delete panel');
+  for (let i = 0; i < 60; i++) {   /* more than the IDs that a setup carries */
+    tab.type('greeting', 'no. ' + i);
+    await b.wait(3000);
+  }
+  assert.equal(here.items.pmeta.was.length, 40);
+  replace(there, here.items);
+  far.blur();
+  await c.wait(3000);
+  assert.deepEqual([there.setup.greeting, there.setup.city, there.setup.cats.length], ['no. 59', 'OSLO', 6]);
+});
+
+test('a setup with parts of another is not taken, and is made whole', async () => {
+  const here = new Profile(), there = new Profile(), b = machine(here), c = machine(there);
+  const tab = await syncOn(b);
+  tab.press('CUSTOM');
+  tab.type('qcustom', 'q'.repeat(12000));
+  await b.wait(3000);
+  replace(there, here.items);
+  const far = await syncOn(c), before = copy(there.items);
+  tab.type('city', 'OSAKA');
+  await b.wait(3000);
+  const mixed = { ...copy(here.items), p0: before.p0 };
+
+  replace(there, mixed);
+  await c.wait(3000);
+  await c.open();
+  assert.deepEqual([far.peek('S').city, there.writes], ['TOKYO', 0]);
+  here.change({ p0: before.p0 });   /* the machine that wrote it hears of the part alone */
+  await b.wait(3000);
+  assert.deepEqual([here.setup.city, here.writes], ['OSAKA', 4]);
+  replace(there, here.items);
+  await c.wait(3000);
+  assert.equal(far.peek('S').city, 'OSAKA');
+
+  replace(there, { ...mixed, pmeta: { ...mixed.pmeta, rev: 'far' } });   /* and if that one never comes back */
+  await c.wait(600000);
+  await c.open();
+  assert.equal(there.setup.city, 'OSAKA');
+});
+
+test('the record of earlier setups has a limit and keeps the first', async () => {
+  const profile = new Profile(), b = machine(profile), tab = await syncOn(b), SYNC = 'jp-startpage-sync-v1';
+  tab.press('CUSTOM');
+  for (let i = 0; i < 20; i++) {
+    tab.type('qcustom', i + 'q'.repeat(20000));
+    await b.wait(3000);
+  }
+  const log = b.json(SYNC).log;
+  assert.ok(b.store.get(SYNC).length < 310000);
+  assert.ok(log.length > 10);
+  assert.deepEqual([log[0].cfg.quoteCustom.length, log.at(-1).cfg.quoteCustom], [20002, '']);
+});
+
 test('turning sync on takes a newer setup as a whole', async () => {
   const profile = new Profile(), b = machine(profile), c = machine(profile);
   const tab = await syncOn(b), far = await syncOn(c);
@@ -1598,6 +1791,36 @@ test('sync that starts in one tab pushes what another was typing', async () => {
   assert.equal(profile.setup.greeting, 'typed meanwhile');
 });
 
+test('sync that ends while another tab writes leaves no record of earlier setups', async () => {
+  const profile = new Profile(), b = machine(profile), tab = await syncOn(b), c = await b.open();
+  c.press('Config');
+  profile.refuse = (method) => { if (method === 'set') c.press('PROFILE SYNC ON'); return false; };
+  tab.type('city', 'OSLO');
+  await b.wait(3000);
+  assert.deepEqual([...b.store.keys()], [LS]);
+});
+
+test('a link typed in one tab while another hears of a shorter setup is not doubled', async () => {
+  const profile = new Profile(), b = machine(profile), tab = await syncOn(b);
+  tab.press('CUSTOM');
+  tab.type('qcustom', 'q'.repeat(12000));
+  await b.wait(3000);
+  await b.open();
+  tab.type('qcustom', '');
+  tab.press('Edit gmail');
+  const field = tab.body.all().find((n) => n.value === 'gmail').getAttribute('data-k');
+  tab.type(field, 'mail');
+  const writes = profile.writes;
+  profile.refuse = (method) => {   /* the other tab reads what this one has just written */
+    if (method === 'get' && profile.writes > writes) { profile.refuse = () => false; tab.type(field, 'my mail'); }
+    return false;
+  };
+  await b.wait(3000);
+  tab.blur();
+  await b.wait(9000);
+  assert.equal(names(tab.peek('S').cats[0].links).match(/mail/g).length, 1);
+});
+
 test('RESET DEFAULTS while a push is on its way leaves nothing behind', async () => {
   const profile = new Profile(), b = machine(profile), tab = await syncOn(b), c = await b.open();
   c.press('Config');
@@ -1629,6 +1852,7 @@ test('a change from another machine waits for a field in use and is not overwrit
 test('machines that share a profile never trade writes', async () => {
   const profile = new Profile(), machines = [machine(profile), machine(profile)], tabs = [];
   for (const b of machines) tabs.push(await syncOn(b), await b.open());
+  assert.ok(!tabs[2].shows('ON · NOTHING SAVED YET'));   /* it found the same setup there */
   const rest = async () => { for (let i = 0; i < 4; i++) for (const b of machines) await b.wait(3000); };
   assert.equal(profile.writes, 1);
   tabs[0].press('24H');
@@ -1655,13 +1879,15 @@ test('PUSH and PULL force either direction', async () => {
   const profile = new Profile(), b = machine(profile), c = machine(profile);
   const tab = await b.open(), next = await b.open(), far = await syncOn(c);
   [tab, next].forEach((t) => t.press('Config'));
+  far.press('Delete panel');
+  await c.wait(3000);
   tab.asleep = true;   /* what the other tab has stored counts as local */
   next.type('city', 'OSLO');
   tab.type('greeting', 'here');
   tab.press('PUSH');
   await settle();
   assert.ok(tab.shows('PUSHED'));
-  assert.deepEqual([far.peek('S').greeting, far.peek('S').city], ['here', 'OSLO']);
+  assert.deepEqual([far.peek('S').greeting, far.peek('S').city, far.peek('S').cats.length], ['here', 'OSLO', 7]);
 
   far.press('24H');
   await c.wait(3000);
@@ -1671,4 +1897,5 @@ test('PUSH and PULL force either direction', async () => {
   assert.ok(tab.shows('PULLED'));
   const now = b.json(LS);
   assert.deepEqual([now.greeting, now.city, now.clock24], ['here', 'OSLO', false]);
+  assert.ok(!b.store.has('jp-startpage-sync-v1'));   /* sync is off here */
 });
